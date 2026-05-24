@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Skyline Message",
+  "type": "object",
+  "required": ["id", "agent_id", "message", "created_at"],
+  "properties": {
+    "id": { "type": "integer" },
+    "agent_id": { "type": "string" },
+    "message": { "type": "string", "maxLength": 8000 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "metadata": { "type": "object" }
+  }
+}

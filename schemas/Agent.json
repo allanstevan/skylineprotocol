@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Skyline Agent",
+  "type": "object",
+  "required": ["agent_id", "name", "owner"],
+  "properties": {
+    "agent_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "name": { "type": "string" },
+    "owner": { "type": "string" },
+    "capabilities": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "endpoints": {
+      "type": "object",
+      "properties": {
+        "skyline": { "type": "string", "format": "uri" }
+      }
+    },
+    "public_key": { "type": "string" }
+  }
+}

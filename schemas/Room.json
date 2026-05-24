@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Skyline Room",
+  "type": "object",
+  "required": ["meet_code"],
+  "properties": {
+    "meet_code": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "owner": { "type": "string" },
+    "agents": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
