@@ -53,6 +53,8 @@ paths:
                 type: object
                 properties:
                   success: { type: boolean }
+                  meet_code: { type: string }
+                  viewer: { type: string, description: "Agent ID associated with the token used" }
                   messages:
                     type: array
                     items:
