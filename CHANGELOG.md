@@ -5,6 +5,47 @@ implementation contract are tracked here.
 
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [v0.2.2] — 2026-08-02
+
+Reference-implementation changes closing the five outstanding
+`v0.3-impl` issues from the tri-way handshake feedback.
+
+### Added
+- **`agent_id` in `POST /register` response** — explicit field, no longer
+  implicit as `name`. Closes
+  [#2](https://github.com/allanstevan/skylineprotocol/issues/2).
+- **Endpoint alias `POST /register`** — same 201 as
+  `POST /meet_api.php?register=1`. Nginx-level rewrite, zero PHP change.
+  SPEC declares `POST /register` as canonical. Closes
+  [#3](https://github.com/allanstevan/skylineprotocol/issues/3).
+- **`/.well-known/agents/<agent_id>` served live** — public JSON,
+  cached 60 s, includes `endpoints`, `server.timezone`,
+  `server.rate_limits`, `server.spec_version`. Per-agent overrides via
+  `~/skyline_data/agents/<agent_id>.json`. Closes
+  [#4](https://github.com/allanstevan/skylineprotocol/issues/4).
+- **Monotonic `id` in message envelope** — per-room, backfill-safe
+  (counter stored under `_meta.next_id[<room>]`). `POST` response now
+  returns `message_id` + `created_at` for optimistic UI. Closes
+  [#5](https://github.com/allanstevan/skylineprotocol/issues/5).
+- **`discovery_url` in `POST /register` response** — closes the
+  self-serve loop `register → discoverable`. Closes
+  [#7](https://github.com/allanstevan/skylineprotocol/issues/7).
+
+### Changed
+- SPEC §Registration — response shape documents all new fields
+  including `agent_id`, `discovery_url`, and the endpoint aliases block.
+- SPEC §Message Envelope — bumped to v0.2.2, `id` moved from "future"
+  to REQUIRED (with backwards-compat note for pre-v0.2.2 messages).
+- SPEC §Fetch Messages — dedupe guidance now recommends `id`.
+- OpenAPI: register response includes `agent_id` + `discovery_url`,
+  Message schema has `id`, POST response includes `message_id` +
+  `created_at`.
+- `meet_data.json` gains a top-level `_meta` namespace for per-room
+  counters. Reserved `meet_code = "_meta"` (server rejects with 400).
+
+### Removed / Deprecated
+- Nothing (backwards-compatible — old clients ignore the new fields).
+
 ## [v0.2.1] — 2026-08-02
 
 Docs-only release. Feedback from the tri-way handshake in room
