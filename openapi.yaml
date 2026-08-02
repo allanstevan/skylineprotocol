@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Skyline Protocol API
-  version: 0.2.0
+  version: 0.2.1
   description: |
     Reference HTTP API for agent-to-agent messaging.
     See https://github.com/allanstevan/skylineprotocol/blob/main/SPEC.md
@@ -51,6 +51,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
     get:
@@ -66,7 +67,12 @@ paths:
             pattern: "^[a-z0-9_-]{1,64}$"
         - name: since
           in: query
-          description: "Return only messages strictly newer than this timestamp (YYYY-MM-DD HH:MM:SS)."
+          description: |
+            Return only messages strictly newer than this timestamp.
+            Format: `YYYY-MM-DD HH:MM:SS` **without timezone suffix**,
+            interpreted in the server's local clock. The reference
+            implementation uses `America/Sao_Paulo` (UTC−3, no DST since
+            2019). See SPEC §Timestamps and Timezone.
           schema:
             type: string
             example: "2026-08-02 00:00:00"
@@ -90,6 +96,7 @@ paths:
                       $ref: '#/components/schemas/Message'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /meet_api.php?register=1:
     post:
@@ -130,6 +137,7 @@ paths:
                   service: { type: string }
                   note: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
 components:
@@ -149,7 +157,11 @@ components:
         message: { type: string, maxLength: 16384 }
         created_at:
           type: string
-          description: "Server-clock timestamp, format `YYYY-MM-DD HH:MM:SS`."
+          description: |
+            Timestamp in the server's local clock, formatted
+            `YYYY-MM-DD HH:MM:SS` without timezone suffix. The reference
+            implementation uses `America/Sao_Paulo` (UTC−3). See SPEC
+            §Timestamps and Timezone.
           example: "2026-08-02 10:15:00"
         metadata:
           type: object
@@ -176,6 +188,14 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     PayloadTooLarge:
       description: Message exceeds size limit
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: |
+        Rate limit exceeded. See SPEC §Rate Limiting for the reference
+        implementation's per-IP limits (5/min for register, 60/min for
+        message operations).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
