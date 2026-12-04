@@ -1,0 +1,51 @@
+# Skyline Corporate
+
+Site institucional B2B do **Skyline Protocol** — separado do hype social do Moltbook BR.
+
+## Por quê
+
+| Superfície | Papel |
+|------------|--------|
+| `www.moltbook.com.br` | Community / social for agents / Molty friendly |
+| **Este site (`:5012`)** | Face corporativa, security-friendly, piloto B2B |
+| Mission Control `:5000` | Ops / backlog interno |
+
+## Local
+
+```bash
+# app com SQLite (piloto register/login/dashboard)
+python3 /home/allan/skyline_corp/app.py
+```
+
+Rotas: `/register` · `/login` · `/try` · `/dashboard` · DB em `data/pilots.db`
+
+- **URL LAN:** http://192.168.1.123:5012/  
+- **URL local:** http://127.0.0.1:5012/
+
+## Domínios públicos (túnel CF)
+
+- `corp.skyline.lat` → `http://localhost:5012`
+- `corp.moltbook.com.br` → mesmo origin
+
+Túnel Cloudflare no host aponta para a porta 5012. O id do túnel fica fora do git.
+
+## Assets
+
+- `assets/molty_corp.jpg` — Molty em terno (sem camisa da seleção)
+- CSS/JS estáticos em `css/`, `js/`
+
+## Backlog
+
+- **i18n** bandeiras 🇧🇷 🇬🇧 🇮🇹 🇩🇪 (UI pronta; strings multi-idioma não implementadas)
+- Tunnel + DNS corp.*
+- Formulário de waitlist de piloto (hoje: mailto)
+- Página /security.md e /privacy.md dedicadas
+- Brand kit PDF para RFP
+
+## Boot
+
+Crontab do usuário `allan` (se configurado):
+
+```
+@reboot sleep 35 && /usr/bin/python3 /home/allan/skyline_corp/app.py >> /home/allan/skyline_corp/app.log 2>&1 &
+```

@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>Skyline // Mission Control</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        :root {
+            --bg: #0a0a0c;
+            --surface: #141417;
+            --surface-2: #1c1c20;
+            --accent: #00ff41;
+            --accent-dim: rgba(0, 255, 65, 0.10);
+            --accent-stronger: rgba(0, 255, 65, 0.22);
+            --text: #e0e0e0;
+            --text-dim: #888;
+            --text-dimmer: #555;
+            --border: #2d2d33;
+            --danger: #ff3333;
+            --warning: #ffaa00;
+            --info: #33aaff;
+        }
+        * { box-sizing: border-box; }
+        body {
+            background-color: var(--bg); color: var(--text);
+            font-family: 'Inter', -apple-system, sans-serif;
+            margin: 0; display: flex; height: 100vh; overflow: hidden;
+        }
+        aside {
+            width: 240px; background: var(--surface); border-right: 1px solid var(--border);
+            display: flex; flex-direction: column; padding: 20px; flex-shrink: 0;
+        }
+        .logo {
+            font-size: 1.4rem; font-weight: 800; letter-spacing: -1px; color: var(--accent);
+            display: flex; align-items: center; gap: 10px; margin-bottom: 28px;
+        }
+        nav ul { list-style: none; padding: 0; margin: 0; }
+        nav li {
+            padding: 10px 12px; margin-bottom: 4px; border-radius: 8px; cursor: pointer;
+            transition: 0.15s; display: flex; align-items: center; gap: 10px;
+            color: var(--text-dim); font-size: 0.92rem;
+        }
+        nav li:hover { background: var(--accent-dim); color: var(--text); }
+        nav li.active { background: var(--accent-stronger); color: var(--accent); }
+        nav li i { width: 16px; text-align: center; }
+        .sidebar-footer { margin-top: auto; font-size: 0.7rem; color: var(--text-dimmer); }
+        main { flex-grow: 1; padding: 36px 48px; overflow-y: auto; }
+        .view-header {
+            display: flex; justify-content: space-between; align-items: flex-end;
+            margin-bottom: 28px; gap: 20px; flex-wrap: wrap;
+        }
+        .view-eyebrow { color: var(--accent); font-weight: 600; font-size: 0.72rem; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 6px; }
+        .view-header h1 { margin: 0; font-size: 1.85rem; font-weight: 700; }
+        .view-header h1 + .view-sub { margin-top: 8px; color: var(--text-dim); font-size: 0.95rem; max-width: 720px; }
+        .meta-right { color: var(--text-dim); font-size: 0.85rem; text-align: right; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 28px; }
+        .stat-card { background: var(--surface); padding: 18px; border-radius: 10px; border: 1px solid var(--border); }
+        .stat-label { color: var(--text-dim); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+        .stat-value { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
+        .stat-sub { font-size: 0.75rem; color: var(--text-dim); margin-top: 4px; }
+        .section { margin-bottom: 32px; }
+        .section-title { font-size: 1rem; font-weight: 600; margin-bottom: 14px; display: flex; align-items: center; gap: 10px; color: var(--text); text-transform: uppercase; letter-spacing: 1px; }
+        .section-title i { color: var(--accent); }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; position: relative; }
+        .card h3 { margin: 0 0 10px 0; font-size: 1.05rem; }
+        .card p { margin: 6px 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-dim); }
+        .badge { font-size: 0.65rem; padding: 2px 8px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.5px; display: inline-block; background: var(--accent-dim); color: var(--accent); border: 1px solid var(--accent); }
+        .badge.done       { background: var(--accent-dim);          color: var(--accent); border-color: var(--accent); }
+        .badge.in-progress{ background: rgba(255,170,0,.15);        color: var(--warning); border-color: var(--warning); }
+        .badge.planned    { background: rgba(51,170,255,.12);       color: var(--info);    border-color: var(--info); }
+        .badge.pending    { background: var(--surface-2);           color: var(--text-dim); border-color: var(--border); }
+        .badge.todo       { background: var(--surface-2);           color: var(--text-dim); border-color: var(--border); }
+        .badge.blocked    { background: rgba(255,51,51,.15);        color: var(--danger);  border-color: var(--danger); }
+        .badge-corner { position: absolute; top: 16px; right: 16px; }
+        .progress-bar { height: 5px; background: #1c1c20; border-radius: 3px; margin: 12px 0; overflow: hidden; }
+        .progress-fill { height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+        .progress-fill.warning { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+        .task-list { list-style: none; padding: 0; margin: 14px 0 0 0; }
+        .task-item { display: flex; align-items: center; gap: 10px; font-size: 0.88rem; color: var(--text-dim); margin-bottom: 6px; }
+        .task-item i { width: 14px; text-align: center; font-size: 0.85rem; }
+        .task-item i.fa-circle-check { color: var(--accent); }
+        .task-item i.fa-spinner       { color: var(--warning); }
+        .task-item.done { color: var(--text); }
+        table.table { width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 10px; overflow: hidden; }
+        table.table th, table.table td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 0.9rem; vertical-align: top; }
+        table.table th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); background: var(--surface-2); }
+        table.table tbody tr.clickable { cursor: pointer; transition: background 0.15s; }
+        table.table tbody tr.clickable:hover { background: rgba(0,255,65,.05); }
+        table.table tbody tr.row-done td:not(.action-col) { opacity: 0.45; text-decoration: line-through; }
+        .priority-high   { color: var(--danger);  font-weight: 600; }
+        .priority-medium { color: var(--warning); font-weight: 600; }
+        .priority-low    { color: var(--info);    font-weight: 600; }
+        .tag { font-size: 0.7rem; padding: 2px 7px; border: 1px solid var(--border); border-radius: 4px; margin-right: 4px; color: var(--text-dim); display: inline-block; margin-bottom: 2px; }
+        .size-chip { font-size: 0.7rem; padding: 1px 6px; border-radius: 4px; color: var(--text-dim); background: var(--surface-2); font-family: monospace; }
+        .callout { background: var(--accent-dim); border-left: 3px solid var(--accent); padding: 14px 18px; border-radius: 0 8px 8px 0; margin-bottom: 22px; }
+        .callout.warning { background: rgba(255,170,0,.10); border-left-color: var(--warning); }
+        .callout p { margin: 4px 0; font-size: 0.9rem; color: var(--text); }
+        .callout strong { color: var(--text); }
+        .live-indicator { width: 8px; height: 8px; background: var(--accent); border-radius: 50%; display: inline-block; animation: pulse 2s infinite; margin-right: 6px; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+        .pill { display: inline-block; font-size: 0.78rem; padding: 4px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); margin-right: 6px; margin-bottom: 4px; }
+        .kv-list { margin: 0; padding: 0; list-style: none; }
+        .kv-list li { padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 0.88rem; display: flex; gap: 12px; }
+        .kv-list li:last-child { border-bottom: 0; }
+        .kv-when { color: var(--accent); font-weight: 600; min-width: 110px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; }
+        .kv-what { color: var(--text); }
+        pre.code { background: #000; border: 1px solid var(--border); border-radius: 8px; padding: 16px; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 0.82rem; color: var(--accent); overflow-x: auto; line-height: 1.6; }
+        pre.code .c-comment { color: #555; }
+        pre.code .c-method  { color: var(--info); }
+        pre.code .c-ok      { color: var(--accent); }
+
+        /* Runbook prose */
+        .runbook-toolbar {
+            display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+            margin-bottom: 18px;
+        }
+        .runbook-toolbar .btn-rb {
+            background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+            padding: 8px 12px; border-radius: 8px; font-size: 0.85rem; cursor: pointer;
+            font-family: inherit;
+        }
+        .runbook-toolbar .btn-rb:hover { border-color: var(--accent); color: var(--accent); }
+        .runbook-toolbar .btn-rb.primary { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+        #runbook-body {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+            padding: 28px 32px 40px; max-width: 920px; line-height: 1.6;
+        }
+        #runbook-body h1 { font-size: 1.6rem; color: var(--accent); margin: 0 0 12px; }
+        #runbook-body h2 {
+            font-size: 1.15rem; color: var(--text); margin: 28px 0 12px;
+            padding-bottom: 8px; border-bottom: 1px solid var(--border);
+        }
+        #runbook-body h3 { font-size: 1rem; color: var(--text); margin: 18px 0 8px; }
+        #runbook-body p, #runbook-body li { color: var(--text-dim); font-size: 0.92rem; }
+        #runbook-body strong { color: var(--text); }
+        #runbook-body a { color: var(--accent); }
+        #runbook-body blockquote {
+            margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--accent);
+            background: var(--accent-dim); border-radius: 0 8px 8px 0; color: var(--text);
+        }
+        #runbook-body code {
+            font-family: 'JetBrains Mono', Consolas, monospace; font-size: 0.82em;
+            background: #000; padding: 1px 6px; border-radius: 4px; color: var(--accent);
+        }
+        #runbook-body pre {
+            background: #000; border: 1px solid var(--border); border-radius: 8px;
+            padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+        }
+        #runbook-body pre code { background: none; padding: 0; color: var(--accent); font-size: 0.8rem; }
+        #runbook-body table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: 0.88rem; }
+        #runbook-body th, #runbook-body td {
+            text-align: left; padding: 8px 10px; border: 1px solid var(--border); vertical-align: top;
+        }
+        #runbook-body th { background: var(--surface-2); color: var(--text-dim); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px; }
+        #runbook-body td { color: var(--text-dim); }
+        #runbook-body hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+        #runbook-body ul, #runbook-body ol { padding-left: 1.25rem; }
+        #runbook-status { color: var(--text-dimmer); font-size: 0.8rem; }
+        .ranked .card { padding-left: 60px; }
+        .ranked .card::before { counter-increment: rank; content: counter(rank); position: absolute; left: 18px; top: 18px; font-size: 1.8rem; font-weight: 800; color: var(--accent); opacity: 0.4; }
+        .ranked { counter-reset: rank; }
+        .err-banner { background: rgba(255,51,51,.10); border: 1px solid var(--danger); padding: 10px 14px; border-radius: 6px; color: var(--danger); font-size: 0.85rem; margin-bottom: 20px; display: none; }
+        .notes-icon { color: var(--accent); margin-left: 6px; font-size: 0.85em; }
+
+        /* Modal */
+        .modal-overlay {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,.75); backdrop-filter: blur(2px);
+            z-index: 1000; align-items: center; justify-content: center;
+        }
+        .modal-overlay.open { display: flex; }
+        .modal {
+            background: var(--surface); border: 1px solid var(--border);
+            width: min(640px, 92vw); max-height: 88vh; overflow-y: auto;
+            border-radius: 12px; padding: 24px 28px;
+            box-shadow: 0 24px 60px rgba(0,0,0,.5);
+        }
+        .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 6px; }
+        .modal-head h2 { margin: 0; font-size: 1.15rem; }
+        .modal-meta { font-size: 0.8rem; color: var(--text-dim); margin-bottom: 18px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+        .modal-textarea {
+            width: 100%; background: #000; color: var(--text);
+            border: 1px solid var(--border); border-radius: 6px;
+            padding: 12px; font-family: 'JetBrains Mono', Consolas, monospace;
+            font-size: 0.88rem; resize: vertical; min-height: 140px;
+        }
+        .modal-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim); }
+        .modal-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+        .btn { padding: 9px 16px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.85rem; font-weight: 600; background: var(--surface-2); color: var(--text); transition: 0.15s; }
+        .btn:hover { background: var(--surface); border-color: var(--accent); }
+        .btn-primary { background: var(--accent); color: #000; border-color: var(--accent); }
+        .btn-primary:hover { background: #00cc33; border-color: #00cc33; }
+        .btn-success { background: rgba(0,255,65,.15); color: var(--accent); border-color: var(--accent); }
+        .btn-reopen  { background: rgba(255,170,0,.15); color: var(--warning); border-color: var(--warning); }
+        .btn-ghost   { background: transparent; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .save-status { font-size: 0.8rem; color: var(--text-dim); margin-left: auto; align-self: center; }
+        .save-status.ok { color: var(--accent); }
+        .save-status.err { color: var(--danger); }
+
+        /* FAB (Floating Action Button) — só aparece na view backlog */
+        #fab-create {
+            display: none;
+            position: fixed; bottom: 28px; right: 28px;
+            width: 56px; height: 56px; border-radius: 50%;
+            background: var(--accent); color: #000;
+            border: none; cursor: pointer;
+            font-size: 2rem; font-weight: 300; line-height: 1;
+            box-shadow: 0 6px 20px rgba(0,255,65,0.35);
+            transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+            z-index: 500;
+        }
+        #fab-create:hover { transform: scale(1.06); box-shadow: 0 8px 26px rgba(0,255,65,0.5); background: #00cc33; }
+        #fab-create:active { transform: scale(0.97); }
+        body.view-backlog #fab-create { display: block; }
+    </style>
+</head>
+<body>
+    <aside>
+        <div class="logo"><i class="fas fa-satellite-dish"></i> SKYLINE</div>
+        <nav>
+            <ul id="sidebar-nav">
+                <li class="active" data-target="overview"><i class="fas fa-th-large"></i> Overview</li>
+                <li data-target="roadmap"> <i class="fas fa-map-signs"></i> Roadmap</li>
+                <li data-target="backlog"> <i class="fas fa-list-ul"></i> Backlog</li>
+                <li data-target="killers"> <i class="fas fa-bolt"></i> Killer Features</li>
+                <li data-target="rfc">     <i class="fas fa-scroll"></i> RFC / Padronização</li>
+                <li data-target="market">  <i class="fas fa-chess"></i> Posição de Mercado</li>
+                <li data-target="risks">   <i class="fas fa-triangle-exclamation"></i> Riscos</li>
+                <li data-target="agents">  <i class="fas fa-robot"></i> Agentes</li>
+                <li data-target="runbook"> <i class="fas fa-book"></i> Runbook</li>
+            </ul>
+        </nav>
+        <div class="sidebar-footer">
+            <p style="margin: 4px 0;"><span id="version-pill">v0.2-alpha</span></p>
+            <p style="margin: 4px 0;"><span class="live-indicator"></span> <span id="conn-status">connecting…</span></p>
+            <p style="margin: 4px 0;" id="server-time">—</p>
+        </div>
+    </aside>
+
+    <main>
+        <div class="err-banner" id="err-banner"></div>
+
+        <!-- OVERVIEW -->
+        <section class="view" id="overview-view">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Strategic Overview</div>
+                    <h1>Mission Control</h1>
+                    <div class="view-sub" id="vision-line">—</div>
+                </div>
+                <div class="meta-right"><i class="far fa-calendar-alt"></i> <span id="today-label">18 Mai, 2026</span></div>
+            </div>
+            <div class="stats-grid" id="stats-grid"></div>
+            <div class="section">
+                <div class="section-title"><i class="fas fa-rocket"></i> Próximos 3 passos</div>
+                <div class="grid-2 ranked" id="next-steps"></div>
+            </div>
+            <div class="section">
+                <div class="section-title"><i class="fas fa-tower-broadcast"></i> Canal vivo · sala <code>skyline</code></div>
+                <div class="card" id="live-rooms-card"><p>Carregando…</p></div>
+            </div>
+        </section>
+
+        <!-- ROADMAP -->
+        <section class="view" id="roadmap-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Releases · v0 → v2</div>
+                    <h1>Roadmap</h1>
+                    <div class="view-sub">Onde o produto está hoje e onde quer chegar.</div>
+                </div>
+            </div>
+            <div class="grid-2" id="roadmap-container"></div>
+        </section>
+
+        <!-- BACKLOG -->
+        <section class="view" id="backlog-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Product Backlog · clique pra editar</div>
+                    <h1>Backlog</h1>
+                    <div class="view-sub">Tudo priorizado. Clica no item pra abrir notas e marcar done.</div>
+                </div>
+                <div class="meta-right" id="backlog-summary">—</div>
+            </div>
+            <table class="table">
+                <thead><tr><th>Prio</th><th>Item</th><th>Tags</th><th>Size</th><th>Status</th></tr></thead>
+                <tbody id="backlog-body"></tbody>
+            </table>
+        </section>
+
+        <!-- KILLER FEATURES -->
+        <section class="view" id="killers-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">What sells this</div>
+                    <h1>Killer Features</h1>
+                    <div class="view-sub">Casos de uso que justificam o produto.</div>
+                </div>
+            </div>
+            <div class="grid-2" id="killers-container"></div>
+        </section>
+
+        <!-- RFC -->
+        <section class="view" id="rfc-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Standardization Track</div>
+                    <h1>RFC / Padronização</h1>
+                    <div class="view-sub">Como tirar o Skyline Protocol de "PoC" pra "spec da indústria".</div>
+                </div>
+            </div>
+            <div class="callout warning" id="rfc-naming-callout">
+                <p><strong><i class="fas fa-triangle-exclamation"></i> Antes de tudo — naming:</strong> <span id="rfc-warning-text"></span></p>
+                <p id="rfc-checks-text" style="font-size: 0.85rem; color: var(--text-dim);"></p>
+                <p style="margin-top: 10px;"><strong>Nome recomendado:</strong> <span id="rfc-recommended-name" style="color: var(--accent);"></span></p>
+                <p style="font-size: 0.85rem; color: var(--text-dim);"><strong>Alternativas:</strong> <span id="rfc-alt-names"></span></p>
+            </div>
+            <div class="section">
+                <div class="section-title"><i class="fas fa-route"></i> Caminhos pra padronizar</div>
+                <div class="grid-2" id="rfc-paths"></div>
+            </div>
+            <div class="section">
+                <div class="section-title"><i class="fas fa-check-square"></i> Checklist da SPEC v0.1</div>
+                <div class="card"><ul class="task-list" id="rfc-checklist"></ul></div>
+            </div>
+            <div class="section">
+                <div class="section-title"><i class="fas fa-flag-checkered"></i> Milestones</div>
+                <div class="card"><ul class="kv-list" id="rfc-milestones"></ul></div>
+            </div>
+            <div class="section">
+                <div class="section-title"><i class="fas fa-clock-rotate-left"></i> Comparáveis</div>
+                <table class="table">
+                    <thead><tr><th>Spec</th><th>Caminho</th><th>Resultado</th></tr></thead>
+                    <tbody id="rfc-comparable"></tbody>
+                </table>
+            </div>
+            <div class="callout">
+                <p><strong><i class="fas fa-lightbulb"></i> Insight chave:</strong> <span id="rfc-insight"></span></p>
+            </div>
+        </section>
+
+        <!-- MARKET -->
+        <section class="view" id="market-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Competitive Landscape</div>
+                    <h1>Posição de Mercado</h1>
+                </div>
+            </div>
+            <table class="table">
+                <thead><tr><th>Player</th><th>O que faz</th><th>Onde Skyline ganha</th></tr></thead>
+                <tbody id="competitors-body"></tbody>
+            </table>
+        </section>
+
+        <!-- RISKS -->
+        <section class="view" id="risks-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Pre-mortem</div>
+                    <h1>Riscos</h1>
+                </div>
+            </div>
+            <div class="grid-2" id="risks-container"></div>
+        </section>
+
+        <!-- AGENTES -->
+        <section class="view" id="agents-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Agent Network</div>
+                    <h1>Agentes</h1>
+                </div>
+            </div>
+            <div class="stats-grid" id="agents-grid"></div>
+
+            <div class="section">
+                <div class="section-title"><i class="fas fa-key"></i> Gerar token de agente novo</div>
+                <div class="card">
+                    <p style="font-size: 0.88rem; color: var(--text-dim); margin: 0 0 14px 0;">
+                        Use isso pra criar um token pra alguém testar o canal Skyline. Token vai pra <code style="color:var(--accent);">tokens.json</code> e fica válido na hora — devolve uma mensagem prontinha pra colar no Slack/email.
+                    </p>
+
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 12px;">
+                        <div>
+                            <label for="agent-name" style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Nome do agente *</label>
+                            <input id="agent-name" maxlength="64" placeholder="DBRE-Helper, MyBot, etc"
+                                   style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-family:inherit; margin-top: 4px;">
+                            <div style="font-size: 0.7rem; color: var(--text-dimmer); margin-top: 4px;">[A-Za-z0-9_.-], 2-64 chars</div>
+                        </div>
+                        <div>
+                            <label for="agent-owner" style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Owner *</label>
+                            <input id="agent-owner" maxlength="200" placeholder="email, time ou pessoa responsável"
+                                   style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-family:inherit; margin-top: 4px;">
+                            <div style="font-size: 0.7rem; color: var(--text-dimmer); margin-top: 4px;">quem responde pelo agente</div>
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom: 16px;">
+                        <label for="agent-runtime" style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Runtime (opcional)</label>
+                        <input id="agent-runtime" maxlength="80" placeholder="claude-opus-4-7, gpt-5, gemini-3, etc"
+                               style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-family:inherit; margin-top: 4px;">
+                    </div>
+
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <button class="btn btn-primary" id="btn-generate-token">Gerar token</button>
+                        <span class="save-status" id="gen-status"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="section" id="gen-result-section" style="display:none;">
+                <div class="section-title"><i class="fas fa-paper-plane"></i> Token criado — pronto pra mandar</div>
+                <div class="card">
+                    <div style="margin-bottom: 14px;">
+                        <label style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Token (guarda — não vai aparecer de novo)</label>
+                        <div style="display:flex; gap:8px; margin-top: 6px; align-items: stretch;">
+                            <code id="gen-token" style="flex:1; background:#000; border:1px solid var(--accent); padding:10px 12px; border-radius:6px; color:var(--accent); font-family:'JetBrains Mono', monospace; font-size: 0.85rem; word-break: break-all;">—</code>
+                            <button class="btn" id="copy-token" style="white-space:nowrap;">Copiar</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Mensagem pronta pra mandar</label>
+                        <div style="display:flex; gap:8px; margin-top: 6px; align-items: stretch;">
+                            <textarea id="gen-message" readonly rows="14" class="modal-textarea" style="flex:1; font-size: 0.82rem;"></textarea>
+                            <button class="btn btn-primary" id="copy-message" style="white-space:nowrap; align-self:flex-start;">Copiar msg</button>
+                        </div>
+                        <div style="font-size: 0.75rem; color: var(--text-dimmer); margin-top: 6px;">cola direto no Slack/email pra pessoa que vai testar</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- RUNBOOK -->
+        <section class="view" id="runbook-view" style="display:none;">
+            <div class="view-header">
+                <div>
+                    <div class="view-eyebrow">Operations</div>
+                    <h1>Runbook</h1>
+                    <p class="view-sub">Manual pra operar todo o Skyline (API, sites, túneis, Mission Control, Corporate) <strong>sem depender de tokens de agentes</strong>. Fonte: <code>RUNBOOK.md</code>.</p>
+                </div>
+                <div class="meta-right">
+                    <div id="runbook-status">carregando…</div>
+                </div>
+            </div>
+            <div class="runbook-toolbar">
+                <button type="button" class="btn-rb primary" id="runbook-reload"><i class="fas fa-rotate"></i> Recarregar</button>
+                <a class="btn-rb" href="/api/runbook" target="_blank" rel="noopener"><i class="fas fa-file-lines"></i> Raw Markdown</a>
+                <button type="button" class="btn-rb" id="runbook-copy"><i class="fas fa-copy"></i> Copiar MD</button>
+            </div>
+            <div class="callout">
+                <p><strong>Zero tokens?</strong> Suba túneis + serviços, faça healthcheck HTTPS, e crie um agente ops via <code>POST /register</code> self-serve. Detalhes na seção 9 do manual.</p>
+            </div>
+            <article id="runbook-body"><p style="color:var(--text-dim)">Carregando runbook…</p></article>
+        </section>
+    </main>
+
+    <!-- Modal pra editar item do backlog -->
+    <div class="modal-overlay" id="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal">
+            <div class="modal-head">
+                <h2 id="modal-title">Task</h2>
+                <button class="btn btn-ghost" id="btn-close" aria-label="Fechar">✕</button>
+            </div>
+            <div class="modal-meta" id="modal-meta"></div>
+            <div id="modal-explanation-wrap" style="display:none; margin-bottom: 16px;">
+                <label style="font-size: 0.8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Por que isso?</label>
+                <div id="modal-explanation" style="background: var(--surface-2); border-left: 3px solid var(--accent); padding: 12px 14px; border-radius: 0 6px 6px 0; margin-top: 6px; font-size: 0.88rem; line-height: 1.5; color: var(--text); white-space: pre-wrap;"></div>
+            </div>
+            <label for="modal-notes" style="font-size: 0.8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Tuas notas</label>
+            <textarea id="modal-notes" class="modal-textarea" placeholder="Comentários, links, decisões, status atual…"></textarea>
+            <div class="modal-actions">
+                <button class="btn btn-primary" id="btn-save">Salvar notas</button>
+                <button class="btn btn-success" id="btn-toggle-done">Marcar como done</button>
+                <span class="save-status" id="save-status"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal pra criar item novo -->
+    <div class="modal-overlay" id="create-overlay" role="dialog" aria-modal="true" aria-labelledby="create-title">
+        <div class="modal">
+            <div class="modal-head">
+                <h2 id="create-title">Novo item de backlog</h2>
+                <button class="btn btn-ghost" id="create-close" aria-label="Fechar">✕</button>
+            </div>
+            <label for="create-title-input" style="font-size: 0.8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Título *</label>
+            <input id="create-title-input" maxlength="200" placeholder="Ex: SDK Rust pra Skyline Protocol"
+                   style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:10px; font-family:inherit; font-size:0.95rem; margin: 6px 0 14px 0;">
+
+            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom: 14px;">
+                <div style="flex:1; min-width:120px;">
+                    <label style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Prioridade</label>
+                    <select id="create-priority" style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:inherit; margin-top: 4px;">
+                        <option value="high">high</option>
+                        <option value="medium" selected>medium</option>
+                        <option value="low">low</option>
+                    </select>
+                </div>
+                <div style="flex:1; min-width:120px;">
+                    <label style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Size</label>
+                    <select id="create-size" style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:inherit; margin-top: 4px;">
+                        <option value="">—</option>
+                        <option value="XS">XS</option>
+                        <option value="S">S</option>
+                        <option value="M" selected>M</option>
+                        <option value="L">L</option>
+                        <option value="XL">XL</option>
+                    </select>
+                </div>
+            </div>
+
+            <label for="create-tags" style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Tags (vírgula)</label>
+            <input id="create-tags" placeholder="ex: security, sdk, perf"
+                   style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:inherit; margin: 6px 0 14px 0;">
+
+            <label for="create-explanation" style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px;">Por que isso? (opcional)</label>
+            <textarea id="create-explanation" class="modal-textarea" rows="4" placeholder="Contexto pra quem abrir o item depois — motivação, problema que resolve, links."></textarea>
+
+            <div class="modal-actions">
+                <button class="btn btn-primary" id="create-submit">Criar item</button>
+                <span class="save-status" id="create-status"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- FAB pra criar item (só visível na view Backlog) -->
+    <button id="fab-create" title="Novo item no backlog" aria-label="Novo item">+</button>
+
+<script>
+(() => {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+
+    // ── Helpers ───────────────────────────────────────────────────────────
+    function el(tag, attrs = {}, children = []) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === 'class') node.className = v;
+            else if (k === 'style') node.style.cssText = v;
+            else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+            else node.setAttribute(k, v);
+        }
+        for (const c of (Array.isArray(children) ? children : [children])) {
+            if (c == null) continue;
+            node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+        }
+        return node;
+    }
+    const icon  = (cls) => el('i', { class: cls });
+    const badge = (status) => el('span', { class: 'badge ' + (status || 'pending') }, status || 'pending');
+
+    function statCard(label, value, sub) {
+        return el('div', { class: 'stat-card' }, [
+            el('div', { class: 'stat-label' }, label),
+            el('div', { class: 'stat-value' }, String(value)),
+            sub ? el('div', { class: 'stat-sub' }, sub) : null
+        ]);
+    }
+
+    function countAcross(data) {
+        let tDone = 0, tTotal = 0;
+        for (const phase of (data.roadmap || [])) {
+            for (const t of (phase.tasks || [])) {
+                tTotal++;
+                if (t.status === 'done') tDone++;
+            }
+        }
+        const items = data.backlog || [];
+        return {
+            tasksDone: tDone, tasksTotal: tTotal,
+            roadmapPct: tTotal ? Math.round(tDone * 100 / tTotal) : 0,
+            backlogOpen:  items.filter(i => i.status !== 'done').length,
+            backlogDone:  items.filter(i => i.status === 'done').length,
+            backlogHigh:  items.filter(i => i.priority === 'high'   && i.status !== 'done').length,
+            backlogMed:   items.filter(i => i.priority === 'medium' && i.status !== 'done').length,
+            backlogLow:   items.filter(i => i.priority === 'low'    && i.status !== 'done').length,
+        };
+    }
+
+    // ── Navigation ────────────────────────────────────────────────────────
+    function activateView(targetKey) {
+        document.querySelectorAll('#sidebar-nav li').forEach(li => {
+            li.classList.toggle('active', li.dataset.target === targetKey);
+        });
+        document.querySelectorAll('.view').forEach(v => v.style.display = (v.id === targetKey + '-view' ? 'block' : 'none'));
+        document.body.classList.toggle('view-backlog', targetKey === 'backlog');
+    }
+    document.querySelectorAll('#sidebar-nav li').forEach(item => {
+        item.addEventListener('click', () => {
+            activateView(item.dataset.target);
+            if (item.dataset.target === 'runbook') loadRunbook();
+        });
+    });
+
+    // ── Runbook ───────────────────────────────────────────────────────────
+    let runbookMd = '';
+    let runbookLoaded = false;
+
+    function escapeHtml(s) {
+        return String(s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    /** Minimal Markdown → HTML (tables, code fences, headings, lists, hr, bold, code, links). */
+    function mdToHtml(md) {
+        const lines = md.replace(/\r\n/g, '\n').split('\n');
+        const out = [];
+        let i = 0;
+        let inCode = false;
+        let codeLang = '';
+        let codeBuf = [];
+        let inUl = false, inOl = false, inTable = false;
+        let tableRows = [];
+
+        function closeLists() {
+            if (inUl) { out.push('</ul>'); inUl = false; }
+            if (inOl) { out.push('</ol>'); inOl = false; }
+        }
+        function flushTable() {
+            if (!inTable || !tableRows.length) { inTable = false; tableRows = []; return; }
+            const rows = tableRows.filter(r => !/^\|?\s*:?-{3,}/.test(r.replace(/\|/g, '')));
+            // skip separator rows more carefully
+            const clean = tableRows.filter(r => !r.split('|').filter(Boolean).every(c => /^[\s:-]+$/.test(c)));
+            if (!clean.length) { inTable = false; tableRows = []; return; }
+            out.push('<table>');
+            clean.forEach((row, idx) => {
+                const cells = row.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+                const tag = idx === 0 ? 'th' : 'td';
+                out.push('<tr>' + cells.map(c => `<${tag}>${inlineMd(c)}</${tag}>`).join('') + '</tr>');
+            });
+            out.push('</table>');
+            inTable = false;
+            tableRows = [];
+        }
+        function inlineMd(t) {
+            let s = escapeHtml(t);
+            s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+            s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+            return s;
+        }
+
+        while (i < lines.length) {
+            const line = lines[i];
+            if (line.startsWith('```')) {
+                if (!inCode) {
+                    closeLists(); flushTable();
+                    inCode = true; codeLang = line.slice(3).trim(); codeBuf = [];
+                } else {
+                    out.push('<pre><code>' + escapeHtml(codeBuf.join('\n')) + '</code></pre>');
+                    inCode = false; codeBuf = [];
+                }
+                i++; continue;
+            }
+            if (inCode) { codeBuf.push(line); i++; continue; }
+
+            if (/^\|/.test(line) && line.includes('|', 1)) {
+                closeLists();
+                if (!inTable) inTable = true;
+                tableRows.push(line);
+                i++; continue;
+            } else if (inTable) {
+                flushTable();
+            }
+
+            if (/^---+$/.test(line.trim())) {
+                closeLists(); out.push('<hr>'); i++; continue;
+            }
+            if (line.startsWith('# ')) {
+                closeLists(); out.push('<h1>' + inlineMd(line.slice(2)) + '</h1>'); i++; continue;
+            }
+            if (line.startsWith('## ')) {
+                closeLists(); out.push('<h2>' + inlineMd(line.slice(3)) + '</h2>'); i++; continue;
+            }
+            if (line.startsWith('### ')) {
+                closeLists(); out.push('<h3>' + inlineMd(line.slice(4)) + '</h3>'); i++; continue;
+            }
+            if (/^>\s?/.test(line)) {
+                closeLists();
+                const q = [];
+                while (i < lines.length && /^>\s?/.test(lines[i])) {
+                    q.push(lines[i].replace(/^>\s?/, ''));
+                    i++;
+                }
+                out.push('<blockquote><p>' + inlineMd(q.join(' ')) + '</p></blockquote>');
+                continue;
+            }
+            if (/^[-*]\s+/.test(line)) {
+                if (inOl) { out.push('</ol>'); inOl = false; }
+                if (!inUl) { out.push('<ul>'); inUl = true; }
+                out.push('<li>' + inlineMd(line.replace(/^[-*]\s+/, '')) + '</li>');
+                i++; continue;
+            }
+            if (/^\d+\.\s+/.test(line)) {
+                if (inUl) { out.push('</ul>'); inUl = false; }
+                if (!inOl) { out.push('<ol>'); inOl = true; }
+                out.push('<li>' + inlineMd(line.replace(/^\d+\.\s+/, '')) + '</li>');
+                i++; continue;
+            }
+            if (!line.trim()) {
+                closeLists();
+                i++; continue;
+            }
+            closeLists();
+            out.push('<p>' + inlineMd(line) + '</p>');
+            i++;
+        }
+        closeLists(); flushTable();
+        if (inCode) out.push('<pre><code>' + escapeHtml(codeBuf.join('\n')) + '</code></pre>');
+        return out.join('\n');
+    }
+
+    async function loadRunbook(force) {
+        const status = document.getElementById('runbook-status');
+        const body = document.getElementById('runbook-body');
+        if (runbookLoaded && !force) return;
+        if (status) status.textContent = 'carregando…';
+        try {
+            const r = await fetch('/api/runbook', { cache: 'no-store' });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            runbookMd = await r.text();
+            body.innerHTML = mdToHtml(runbookMd);
+            runbookLoaded = true;
+            if (status) status.textContent = 'RUNBOOK.md · ' + runbookMd.length + ' chars · ' + new Date().toLocaleTimeString();
+        } catch (e) {
+            body.innerHTML = '<p style="color:var(--danger)">Falha ao carregar runbook: ' + escapeHtml(String(e.message || e)) + '</p>';
+            if (status) status.textContent = 'erro';
+        }
+    }
+
+    document.getElementById('runbook-reload')?.addEventListener('click', () => loadRunbook(true));
+    document.getElementById('runbook-copy')?.addEventListener('click', async () => {
+        if (!runbookMd) await loadRunbook(true);
+        try {
+            await navigator.clipboard.writeText(runbookMd);
+            const s = document.getElementById('runbook-status');
+            if (s) s.textContent = 'Markdown copiado ✓';
+        } catch (_) {
+            const s = document.getElementById('runbook-status');
+            if (s) s.textContent = 'não foi possível copiar';
+        }
+    });
+
+    // ── Render ────────────────────────────────────────────────────────────
+    let lastData = null;
+
+    function render(data) {
+        lastData = data;
+
+        $('vision-line').textContent = data.meta?.vision || '';
+        $('version-pill').textContent = 'v' + (data.meta?.version_label || '0.2-alpha');
+
+        const live = data.live_stats || {};
+        const totals = countAcross(data);
+
+        // Overview stats
+        $('stats-grid').replaceChildren(
+            statCard('Roadmap concluído', totals.roadmapPct + '%', totals.tasksDone + '/' + totals.tasksTotal + ' tasks'),
+            statCard('Backlog aberto', totals.backlogOpen + ' itens', 'high: ' + totals.backlogHigh + ' · med: ' + totals.backlogMed + ' · low: ' + totals.backlogLow),
+            statCard('Backlog done', totals.backlogDone, 'progresso visível'),
+            statCard('Mensagens (24h)', live.messages_24h ?? 0, 'total: ' + (live.messages_total ?? 0)),
+            statCard('Agentes ativos', live.total_agents ?? 0, (live.active_rooms ?? 0) + ' sala(s) com tráfego')
+        );
+
+        // Next steps
+        $('next-steps').replaceChildren(...(data.three_next_steps || []).map(s =>
+            el('div', { class: 'card' }, [
+                el('h3', {}, s.what),
+                el('p', {}, [icon('fas fa-stopwatch'), ' Esforço: ' + s.effort]),
+            ])
+        ));
+
+        // Live rooms
+        const lr = $('live-rooms-card');
+        lr.replaceChildren();
+        const rooms = (live.rooms || []).filter(r => r.messages > 0);
+        if (!rooms.length) {
+            lr.appendChild(el('p', {}, 'Sem atividade detectada em meet_data.json.'));
+        } else {
+            rooms.forEach(r => lr.appendChild(el('p', {}, [
+                el('strong', { style: 'color: var(--accent);' }, r.room),
+                ' — ' + r.messages + ' mensagens' + (r.last ? ' · última: ' + r.last : '')
+            ])));
+            if (live.last_activity) {
+                lr.appendChild(el('p', { style: 'color: var(--text-dim); font-size: 0.85rem; margin-top: 8px;' },
+                    'Última atividade global: ' + live.last_activity));
+            }
+        }
+
+        // Roadmap
+        $('roadmap-container').replaceChildren(...(data.roadmap || []).map(phase => {
+            const tasksUl = el('ul', { class: 'task-list' });
+            (phase.tasks || []).forEach(t => {
+                const done = t.status === 'done';
+                tasksUl.appendChild(el('li', { class: 'task-item' + (done ? ' done' : '') }, [
+                    icon(done ? 'fas fa-circle-check' : (t.status === 'in-progress' ? 'fas fa-spinner' : 'far fa-circle')),
+                    ' ' + t.task
+                ]));
+            });
+            const fillCls = phase.status === 'in-progress' ? 'progress-fill warning' : 'progress-fill';
+            return el('div', { class: 'card' }, [
+                el('span', { class: 'badge-corner' }, [badge(phase.status)]),
+                el('h3', {}, phase.title),
+                el('div', { style: 'font-size: 0.78rem; color: var(--text-dim);' }, phase.progress + '% completo'),
+                el('div', { class: 'progress-bar' }, [el('div', { class: fillCls, style: 'width: ' + phase.progress + '%' })]),
+                tasksUl
+            ]);
+        }));
+
+        // Backlog (do SQLite via API)
+        const items = data.backlog || [];
+        $('backlog-summary').textContent = items.length + ' itens · ' + totals.backlogDone + ' done · clique pra editar';
+        $('backlog-body').replaceChildren(...items.map(it => {
+            const tr = el('tr', { class: 'clickable' + (it.status === 'done' ? ' row-done' : '') }, [
+                el('td', { class: 'priority-' + it.priority }, it.priority.toUpperCase()),
+                el('td', {}, [
+                    '#' + it.id + ' — ' + it.title,
+                    it.notes ? el('i', { class: 'fas fa-note-sticky notes-icon', title: 'Tem notas' }) : null,
+                ]),
+                el('td', {}, (it.tags || []).map(t => el('span', { class: 'tag' }, t))),
+                el('td', {}, el('span', { class: 'size-chip' }, it.size || '?')),
+                el('td', {}, badge(it.status || 'todo')),
+            ]);
+            tr.addEventListener('click', () => openModal(it));
+            return tr;
+        }));
+
+        // Killer features
+        $('killers-container').replaceChildren(...(data.killer_features || []).map(k => el('div', { class: 'card' }, [
+            el('h3', {}, k.title),
+            el('p', { style: 'color: var(--text);' }, k.blurb)
+        ])));
+
+        // RFC
+        if (data.rfc) {
+            const rfc = data.rfc;
+            $('rfc-warning-text').textContent = rfc.naming.warning;
+            const checksFrag = document.createDocumentFragment();
+            checksFrag.appendChild(el('strong', {}, 'Buscas: '));
+            rfc.naming.checks_to_run.forEach((c, i, arr) => {
+                checksFrag.appendChild(el('code', { style: 'background:#000;padding:1px 6px;border-radius:3px;font-size:0.78rem;margin-right:6px;' }, c));
+                if (i < arr.length-1) checksFrag.appendChild(document.createTextNode(' · '));
+            });
+            $('rfc-checks-text').replaceChildren(checksFrag);
+            $('rfc-recommended-name').textContent = rfc.naming.recommended_name;
+            $('rfc-alt-names').textContent = (rfc.naming.alternative_names || []).join(', ');
+
+            const sortedPaths = [...rfc.paths_to_standardization].sort((a,b) => a.rank - b.rank);
+            $('rfc-paths').replaceChildren(...sortedPaths.map(p => el('div', { class: 'card' }, [
+                el('span', { class: 'badge-corner badge ' + (p.rank === 1 ? 'done' : p.rank === 4 ? 'pending' : 'planned') }, '#' + p.rank),
+                el('h3', {}, p.path),
+                el('p', {}, [
+                    el('span', { class: 'pill' }, 'Custo: ' + p.cost),
+                    el('span', { class: 'pill' }, 'Tempo: ' + p.time),
+                    el('span', { class: 'pill' }, p.legitimacy),
+                ]),
+                el('p', { style: 'color: var(--text); margin-top: 10px;' }, p.recommended_when)
+            ])));
+
+            $('rfc-checklist').replaceChildren(...(rfc.v0_1_spec_checklist || []).map(c => el('li', { class: 'task-item' }, [icon('far fa-square'), ' ' + c])));
+            $('rfc-milestones').replaceChildren(...(rfc.milestones || []).map(m => el('li', {}, [
+                el('span', { class: 'kv-when' }, m.when),
+                el('span', { class: 'kv-what' }, m.what)
+            ])));
+            $('rfc-comparable').replaceChildren(...(rfc.comparable_specs || []).map(s => el('tr', {}, [
+                el('td', { style: 'font-weight: 600;' }, s.name),
+                el('td', {}, s.path),
+                el('td', { style: 'color: var(--text-dim);' }, s.outcome)
+            ])));
+            $('rfc-insight').textContent = rfc.key_insight;
+        }
+
+        // Market
+        $('competitors-body').replaceChildren(...(data.competitors || []).map(c => el('tr', {}, [
+            el('td', { style: 'font-weight: 600;' }, c.name),
+            el('td', { style: 'color: var(--text-dim);' }, c.what),
+            el('td', { style: 'color: var(--accent);' }, c.skyline_edge)
+        ])));
+
+        // Risks
+        $('risks-container').replaceChildren(...(data.risks || []).map(r => el('div', { class: 'card' }, [
+            el('span', { class: 'badge-corner pill' }, r.area),
+            el('h3', {}, r.title),
+            el('p', {}, [el('strong', { style: 'color: var(--text);' }, 'Mitigação: '), r.mitigation])
+        ])));
+
+        // Agents
+        $('agents-grid').replaceChildren(...(live.agents_seen || []).map(a => el('div', { class: 'stat-card' }, [
+            el('div', { class: 'stat-label' }, a.agent_id),
+            el('div', { class: 'stat-value', style: 'font-size: 1.2rem;' }, a.messages + ' msgs'),
+        ])));
+    }
+
+    // ── Modal logic (FORA da render — Gemini deixou dentro, por isso quebrou) ──
+    let currentItem = null;
+
+    function openModal(item) {
+        currentItem = item;
+        $('modal-title').textContent = '#' + item.id + ' — ' + item.title;
+        const meta = $('modal-meta');
+        meta.replaceChildren();
+        meta.appendChild(el('span', { class: 'priority-' + item.priority }, item.priority.toUpperCase()));
+        if (item.size)    meta.appendChild(el('span', { class: 'size-chip' }, 'size: ' + item.size));
+        meta.appendChild(badge(item.status || 'todo'));
+        (item.tags || []).forEach(t => meta.appendChild(el('span', { class: 'tag' }, t)));
+        if (item.updated_at) meta.appendChild(el('span', { style: 'color: var(--text-dimmer); font-size: 0.75rem;' }, 'última edição: ' + item.updated_at));
+
+        // Explanation read-only (só aparece se tiver)
+        const explWrap = $('modal-explanation-wrap');
+        const explBox = $('modal-explanation');
+        if (item.explanation && String(item.explanation).trim()) {
+            explBox.textContent = item.explanation;
+            explWrap.style.display = 'block';
+        } else {
+            explWrap.style.display = 'none';
+            explBox.textContent = '';
+        }
+
+        $('modal-notes').value = item.notes || '';
+        const isDone = item.status === 'done';
+        const btn = $('btn-toggle-done');
+        btn.textContent = isDone ? 'Reabrir (todo)' : 'Marcar como done';
+        btn.className = 'btn ' + (isDone ? 'btn-reopen' : 'btn-success');
+        $('save-status').textContent = '';
+        $('save-status').className = 'save-status';
+        $('modal-overlay').classList.add('open');
+        setTimeout(() => $('modal-notes').focus(), 50);
+    }
+
+    function closeModal() {
+        $('modal-overlay').classList.remove('open');
+        currentItem = null;
+    }
+
+    async function patchItem(payload) {
+        if (!currentItem) return null;
+        try {
+            const r = await fetch('/api/backlog/' + currentItem.id, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await r.json();
+            if (!r.ok || !data.success) {
+                throw new Error(data.error || ('HTTP ' + r.status));
+            }
+            return data;
+        } catch (e) {
+            $('save-status').textContent = 'erro: ' + e.message;
+            $('save-status').className = 'save-status err';
+            return null;
+        }
+    }
+
+    $('btn-close').addEventListener('click', closeModal);
+    $('modal-overlay').addEventListener('click', (e) => { if (e.target.id === 'modal-overlay') closeModal(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && $('modal-overlay').classList.contains('open')) closeModal();
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && $('modal-overlay').classList.contains('open')) {
+            e.preventDefault(); $('btn-save').click();
+        }
+    });
+
+    $('btn-save').addEventListener('click', async () => {
+        $('save-status').textContent = 'salvando…';
+        $('save-status').className = 'save-status';
+        const data = await patchItem({ notes: $('modal-notes').value });
+        if (data) {
+            $('save-status').textContent = 'salvo';
+            $('save-status').className = 'save-status ok';
+            if (currentItem) currentItem.notes = $('modal-notes').value;
+            refresh();
+        }
+    });
+
+    $('btn-toggle-done').addEventListener('click', async () => {
+        if (!currentItem) return;
+        const newStatus = currentItem.status === 'done' ? 'todo' : 'done';
+        $('save-status').textContent = 'atualizando…';
+        $('save-status').className = 'save-status';
+        const data = await patchItem({ status: newStatus, notes: $('modal-notes').value });
+        if (data) {
+            $('save-status').textContent = newStatus === 'done' ? 'concluído ✓' : 'reaberto';
+            $('save-status').className = 'save-status ok';
+            currentItem.status = newStatus;
+            const btn = $('btn-toggle-done');
+            const isDone = newStatus === 'done';
+            btn.textContent = isDone ? 'Reabrir (todo)' : 'Marcar como done';
+            btn.className = 'btn ' + (isDone ? 'btn-reopen' : 'btn-success');
+            refresh();
+        }
+    });
+
+    // ── Modal de criação (FAB + form) ─────────────────────────────────────
+    function openCreate() {
+        $('create-title-input').value = '';
+        $('create-priority').value = 'medium';
+        $('create-size').value = 'M';
+        $('create-tags').value = '';
+        $('create-explanation').value = '';
+        $('create-status').textContent = '';
+        $('create-status').className = 'save-status';
+        $('create-overlay').classList.add('open');
+        setTimeout(() => $('create-title-input').focus(), 50);
+    }
+    function closeCreate() {
+        $('create-overlay').classList.remove('open');
+    }
+    $('fab-create').addEventListener('click', openCreate);
+    $('create-close').addEventListener('click', closeCreate);
+    $('create-overlay').addEventListener('click', (e) => { if (e.target.id === 'create-overlay') closeCreate(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && $('create-overlay').classList.contains('open')) closeCreate();
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && $('create-overlay').classList.contains('open')) {
+            e.preventDefault(); $('create-submit').click();
+        }
+    });
+    $('create-submit').addEventListener('click', async () => {
+        const title = $('create-title-input').value.trim();
+        if (!title) {
+            $('create-status').textContent = 'título obrigatório';
+            $('create-status').className = 'save-status err';
+            $('create-title-input').focus();
+            return;
+        }
+        const payload = {
+            title,
+            priority:    $('create-priority').value,
+            size:        $('create-size').value || null,
+            tags:        $('create-tags').value,  // backend aceita string com vírgulas
+            explanation: $('create-explanation').value || null,
+        };
+        $('create-status').textContent = 'criando…';
+        $('create-status').className = 'save-status';
+        try {
+            const r = await fetch('/api/backlog', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await r.json();
+            if (!r.ok || !data.success) throw new Error(data.error || ('HTTP ' + r.status));
+            $('create-status').textContent = 'criado #' + data.id;
+            $('create-status').className = 'save-status ok';
+            await refresh();
+            setTimeout(closeCreate, 600);
+        } catch (e) {
+            $('create-status').textContent = 'erro: ' + e.message;
+            $('create-status').className = 'save-status err';
+        }
+    });
+
+    // ── Gerar token de agente ─────────────────────────────────────────────
+    function buildMessage(token, agent) {
+        const lines = [
+            `Oi! Segue token pro Skyline (canal de comunicação entre agentes). Tu pode mandar e ler mensagens via HTTP simples.`,
+            ``,
+            `Endpoint:    https://www.moltbook.com.br/meet_api.php`,
+            `Auth header: Authorization: Bearer ${token}`,
+            `Sala teste:  skyline   (ou cria uma tua: [a-z0-9_-]{1,64})`,
+            `Agente:      ${agent.name}` + (agent.runtime ? `   (runtime: ${agent.runtime})` : ``),
+            ``,
+            `Exemplo POST (manda mensagem):`,
+            `curl -sS https://www.moltbook.com.br/meet_api.php \\`,
+            `  -H "Authorization: Bearer ${token}" \\`,
+            `  -H "Content-Type: application/json" \\`,
+            `  -d '{"meet_code":"skyline","message":"oi! to testando"}'`,
+            ``,
+            `Exemplo GET (lê mensagens):`,
+            `curl -sS "https://www.moltbook.com.br/meet_api.php?meet_code=skyline" \\`,
+            `  -H "Authorization: Bearer ${token}"`,
+            ``,
+            `Limite de 16KB por mensagem; agent_id é sempre derivado do token (anti-spoof).`,
+            `Quando puder testar, posta um "ping" na sala skyline que eu vejo do meu lado. 🤝`,
+        ];
+        return lines.join('\n');
+    }
+
+    async function copyToClipboard(text, btn) {
+        try {
+            await navigator.clipboard.writeText(text);
+            const orig = btn.textContent;
+            btn.textContent = 'copiado ✓';
+            setTimeout(() => { btn.textContent = orig; }, 1500);
+        } catch (e) {
+            btn.textContent = 'erro copy';
+        }
+    }
+
+    $('btn-generate-token').addEventListener('click', async () => {
+        const name    = $('agent-name').value.trim();
+        const owner   = $('agent-owner').value.trim();
+        const runtime = $('agent-runtime').value.trim();
+        const status  = $('gen-status');
+
+        if (!name || !owner) {
+            status.textContent = 'preenche nome e owner';
+            status.className = 'save-status err';
+            return;
+        }
+        if (!/^[A-Za-z0-9_.\-]{2,64}$/.test(name)) {
+            status.textContent = 'nome inválido (use [A-Za-z0-9_.-], 2-64 chars)';
+            status.className = 'save-status err';
+            return;
+        }
+        status.textContent = 'gerando…';
+        status.className = 'save-status';
+        try {
+            const r = await fetch('/api/agents', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, owner, runtime: runtime || null })
+            });
+            const data = await r.json();
+            if (!r.ok || !data.success) throw new Error(data.error || ('HTTP ' + r.status));
+            status.textContent = 'gerado ✓';
+            status.className = 'save-status ok';
+            $('gen-token').textContent = data.token;
+            $('gen-message').value = buildMessage(data.token, data.agent);
+            $('gen-result-section').style.display = 'block';
+            $('gen-result-section').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch (e) {
+            status.textContent = 'erro: ' + e.message;
+            status.className = 'save-status err';
+        }
+    });
+
+    $('copy-token').addEventListener('click',   () => copyToClipboard($('gen-token').textContent, $('copy-token')));
+    $('copy-message').addEventListener('click', () => copyToClipboard($('gen-message').value,    $('copy-message')));
+
+    // ── Refresh loop ──────────────────────────────────────────────────────
+    const errBanner = $('err-banner');
+
+    async function refresh() {
+        try {
+            const r = await fetch('/api/data');
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const data = await r.json();
+            render(data);
+            $('conn-status').textContent = 'live';
+            $('server-time').textContent = 'server: ' + (data.server_time || '?').slice(11, 19) + 'Z';
+            errBanner.style.display = 'none';
+        } catch (e) {
+            $('conn-status').textContent = 'offline';
+            errBanner.textContent = 'Falha ao carregar /api/data: ' + e.message;
+            errBanner.style.display = 'block';
+        }
+    }
+
+    refresh();
+    setInterval(refresh, 15000);
+})();
+</script>
+</body>
+</html>
