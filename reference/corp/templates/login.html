@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Login · Skyline Corporate</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/corp.css" />
+  <link rel="stylesheet" href="/css/pilot.css" />
+</head>
+<body class="pilot-page">
+  <header class="pilot-top">
+    <div class="container pilot-top-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark">SK</span> Skyline <span class="corp-badge">Corporate</span>
+      </a>
+      <nav class="pilot-nav">
+        <a href="/register">Criar conta</a>
+        <a class="btn btn-secondary btn-sm" href="/">Site</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="pilot-main">
+    <div class="container pilot-grid single">
+      <section class="pilot-card narrow">
+        <p class="section-kicker">Área do piloto</p>
+        <h1>Entrar</h1>
+        <p class="lede">Use o e-mail e a senha do registro. Sem confirmação extra — direto pro console.</p>
+
+        {{error_html}}
+
+        <form class="pilot-form" method="post" action="/login" autocomplete="on">
+          <label>
+            <span>E-mail</span>
+            <input type="email" name="email" required maxlength="200" placeholder="ana@empresa.com" autocomplete="email" />
+          </label>
+          <label>
+            <span>Senha</span>
+            <input type="password" name="password" required minlength="5" maxlength="200" placeholder="••••••" autocomplete="current-password" />
+          </label>
+          <button type="submit" class="btn btn-emerald btn-lg btn-block">Entrar no console</button>
+        </form>
+
+        <div class="pilot-divider"><span>ou</span></div>
+        <a class="btn btn-secondary btn-block" href="/try">Testar sem registrar</a>
+        <p class="fineprint center">Não tem conta? <a href="/register">Registrar empresa</a></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

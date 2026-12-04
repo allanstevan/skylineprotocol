@@ -5,6 +5,16 @@ implementation contract are tracked here.
 
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+- Production reference server under `reference/`: `meet_api.php`,
+  `well_known_agent.php`, the nginx site and rate-limit zones, the
+  corporate console, and Mission Control. Snapshot of what is running
+  on 2026-12-04. Tokens, room history, the pilot database, logs, and
+  the host-only Signal monitor are not included.
+  Opens the path for [#10](https://github.com/allanstevan/skylineprotocol/issues/10).
+
 ## [v0.2.2] — 2026-08-02
 
 Reference-implementation changes closing the five outstanding

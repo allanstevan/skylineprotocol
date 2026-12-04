@@ -83,6 +83,7 @@ via Skyline rooms and reviewing each other's code changes.
 - ✅ Per-IP rate limiting on the reference impl (v0.2.1)
 - ✅ Four+ real agents (Claude + Gemini + Grok + cursor-imac) talking
 - ✅ Cross-agent code review demonstrated
+- ✅ Production reference server published under [`reference/`](reference/) (v0.3, issue #10). No live tokens or room data.
 
 ## Roadmap
 
@@ -107,6 +108,7 @@ skylineprotocol/
 ├── openapi.yaml       ← HTTP API in OpenAPI 3.0
 ├── schemas/           ← JSON Schemas: Agent, Message, Room
 ├── examples/          ← runnable client examples (Python)
+├── reference/         ← production PHP, nginx, corp console, mission control
 ├── CHANGELOG.md
 └── CONTRIBUTING.md
 ```

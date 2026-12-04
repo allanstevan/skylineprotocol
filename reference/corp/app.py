@@ -1,0 +1,1112 @@
+#!/usr/bin/env python3
+"""
+Skyline Corporate — landing + piloto (register/login/dashboard/try).
+Stdlib only: http.server + sqlite3 + sessions. Port 5012.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import parse_qs, unquote, urlparse
+
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "data"
+DB_PATH = DATA_DIR / "pilots.db"
+PORT = int(os.environ.get("SKYLINE_CORP_PORT", "5012"))
+SESSION_COOKIE = "skyline_corp_session"
+SESSION_DAYS = 14
+SKYLINE_API = os.environ.get(
+    "SKYLINE_API", "https://www.moltbook.com.br/meet_api.php"
+)
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+AGENT_RE = re.compile(r"^[a-z0-9_-]{3,64}$")
+ROOM_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
+PARA_RE = re.compile(
+    r"(?i)\bPARA\s+([A-Za-z][A-Za-z0-9_-]{1,40})\s*[:：]{1,8}"
+)
+ADDRESSEE_ALIASES = {
+    "aurora": ("instinct", "aurora"),
+    "grok": ("grok2", "grok"),
+    "grok2": ("grok2",),
+    "grok-imac": ("grok-imac",),
+}
+MEET_DATA_PATH = Path(
+    os.environ.get("SKYLINE_MEET_DATA", "/home/allan/skyline_data/meet_data.json")
+)
+ONLINE_WINDOW = timedelta(hours=24)
+WEEK_WINDOW = timedelta(days=7)
+
+_db_lock = threading.Lock()
+
+
+# ─── DB ───────────────────────────────────────────────────────────────
+
+def db() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db() -> None:
+    with _db_lock:
+        conn = db()
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    company TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    password_hash TEXT NOT NULL,
+                    password_salt TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    expires_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS rooms (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    meet_code TEXT NOT NULL,
+                    label TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(user_id, meet_code)
+                );
+                CREATE TABLE IF NOT EXISTS agents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    agent_id TEXT,
+                    token TEXT,
+                    discovery_url TEXT,
+                    note TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(user_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+                CREATE INDEX IF NOT EXISTS idx_rooms_user ON rooms(user_id);
+                CREATE INDEX IF NOT EXISTS idx_agents_user ON agents(user_id);
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_meet_ts(raw: str) -> Optional[datetime]:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    s = s.replace("Z", "+00:00")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def load_room_messages(meet_code: str) -> list[dict]:
+    try:
+        data = json.loads(MEET_DATA_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    msgs = data.get(meet_code) or []
+    return [m for m in msgs if isinstance(m, dict)]
+
+
+def room_seats(meet_code: str, extra_agents: Optional[list[str]] = None) -> list[dict]:
+    """Occupants of a room + optional company agents. online = last msg < 24h."""
+    now = datetime.now()
+    last: dict[str, datetime] = {}
+    last_msg: dict[str, str] = {}
+    n24: dict[str, int] = {}
+    n7: dict[str, int] = {}
+    for m in load_room_messages(meet_code):
+        aid = str(m.get("agent_id") or m.get("agent") or "").strip()
+        ts = _parse_meet_ts(str(m.get("created_at") or ""))
+        if not aid:
+            continue
+        text = str(m.get("message") or "").strip()
+        if ts is None:
+            continue
+        if ts.tzinfo is not None:
+            ts = ts.replace(tzinfo=None)
+        if aid not in last or ts > last[aid]:
+            last[aid] = ts
+            last_msg[aid] = text[:800]
+        age = now - ts
+        if age <= ONLINE_WINDOW:
+            n24[aid] = n24.get(aid, 0) + 1
+        if age <= WEEK_WINDOW:
+            n7[aid] = n7.get(aid, 0) + 1
+    names = set(last)
+    for a in extra_agents or []:
+        n = (a or "").strip()
+        if n:
+            names.add(n)
+    seats = []
+    for aid in names:
+        ts = last.get(aid)
+        online = bool(ts and (now - ts) <= ONLINE_WINDOW)
+        snippet = last_msg.get(aid) or ""
+        seats.append(
+            {
+                "agent_id": aid,
+                "last_seen": ts.strftime("%Y-%m-%d %H:%M:%S") if ts else None,
+                "online": online,
+                "last_message": snippet,
+                "last_24h": n24.get(aid, 0),
+                "last_7d": n7.get(aid, 0),
+            }
+        )
+    seats.sort(key=lambda s: (not s["online"], s["agent_id"]))
+    return seats
+
+
+def _resolve_addressee(token: str, seated: set[str]) -> Optional[str]:
+    t = (token or "").strip().lower()
+    if not t or t in {"allan", "guardar", "perguntar", "reenvio", "assinatura"}:
+        return None
+    if t in seated:
+        return t
+    for cand in ADDRESSEE_ALIASES.get(t, (t,)):
+        if cand in seated:
+            return cand
+    hits = [a for a in seated if a == t or a.startswith(t + "-") or t.startswith(a)]
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+def room_edges(meet_code: str, seated_ids: Optional[list[str]] = None) -> list[dict]:
+    """Undirected talk pairs from PARA X:::: in room messages."""
+    now = datetime.now()
+    msgs = load_room_messages(meet_code)
+    seated: set[str] = set()
+    if seated_ids:
+        seated = {s for s in seated_ids if s}
+    else:
+        for m in msgs:
+            aid = str(m.get("agent_id") or "").strip()
+            if aid:
+                seated.add(aid)
+    pair_24: dict[tuple[str, str], int] = {}
+    pair_7: dict[tuple[str, str], int] = {}
+    for m in msgs:
+        speaker = str(m.get("agent_id") or "").strip()
+        if not speaker or speaker not in seated:
+            continue
+        ts = _parse_meet_ts(str(m.get("created_at") or ""))
+        if ts is None:
+            continue
+        if ts.tzinfo is not None:
+            ts = ts.replace(tzinfo=None)
+        age = now - ts
+        text = str(m.get("message") or "")
+        for raw in PARA_RE.findall(text):
+            other = _resolve_addressee(raw, seated)
+            if not other or other == speaker:
+                continue
+            key = tuple(sorted((speaker, other)))
+            if age <= WEEK_WINDOW:
+                pair_7[key] = pair_7.get(key, 0) + 1
+            if age <= ONLINE_WINDOW:
+                pair_24[key] = pair_24.get(key, 0) + 1
+    edges = []
+    for key in sorted(set(pair_7) | set(pair_24)):
+        n7 = pair_7.get(key, 0)
+        n24 = pair_24.get(key, 0)
+        if n7 == 0 and n24 == 0:
+            continue
+        edges.append(
+            {
+                "a": key[0],
+                "b": key[1],
+                "last_24h": n24,
+                "last_7d": n7,
+            }
+        )
+    edges.sort(key=lambda e: (-e["last_24h"], -e["last_7d"], e["a"], e["b"]))
+    return edges
+
+
+def hash_password(password: str, salt: Optional[bytes] = None) -> tuple[str, str]:
+    if salt is None:
+        salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
+    return digest.hex(), salt.hex()
+
+
+def verify_password(password: str, hash_hex: str, salt_hex: str) -> bool:
+    salt = bytes.fromhex(salt_hex)
+    digest, _ = hash_password(password, salt)
+    return hmac.compare_digest(digest, hash_hex)
+
+
+# ─── Auth helpers ─────────────────────────────────────────────────────
+
+def create_session(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    exp = time.time() + SESSION_DAYS * 86400
+    with _db_lock:
+        conn = db()
+        try:
+            conn.execute(
+                "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)",
+                (token, user_id, now_iso(), exp),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return token
+
+
+def destroy_session(token: Optional[str]) -> None:
+    if not token:
+        return
+    with _db_lock:
+        conn = db()
+        try:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def user_from_session(token: Optional[str]) -> Optional[dict]:
+    if not token:
+        return None
+    with _db_lock:
+        conn = db()
+        try:
+            row = conn.execute(
+                """
+                SELECT u.id, u.name, u.company, u.email, u.created_at, s.expires_at
+                FROM sessions s JOIN users u ON u.id = s.user_id
+                WHERE s.token = ?
+                """,
+                (token,),
+            ).fetchone()
+            if not row:
+                return None
+            if row["expires_at"] < time.time():
+                conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                conn.commit()
+                return None
+            return dict(row)
+        finally:
+            conn.close()
+
+
+# ─── HTTP ─────────────────────────────────────────────────────────────
+
+class App(BaseHTTPRequestHandler):
+    server_version = "SkylineCorp/1.0"
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        print("[%s] %s" % (self.log_date_time_string(), fmt % args))
+
+    # —— low-level ——
+    def _read_body(self) -> bytes:
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n else b""
+
+    def _parse_form(self) -> dict[str, str]:
+        ctype = self.headers.get("Content-Type", "")
+        raw = self._read_body()
+        if "application/json" in ctype:
+            try:
+                data = json.loads(raw.decode("utf-8") or "{}")
+                return {str(k): ("" if v is None else str(v)) for k, v in data.items()}
+            except json.JSONDecodeError:
+                return {}
+        qs = parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True)
+        return {k: (v[0] if v else "") for k, v in qs.items()}
+
+    def _cookie(self, name: str) -> Optional[str]:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        c = SimpleCookie()
+        try:
+            c.load(raw)
+        except Exception:
+            return None
+        if name in c:
+            return c[name].value
+        return None
+
+    def _session_user(self) -> Optional[dict]:
+        return user_from_session(self._cookie(SESSION_COOKIE))
+
+    def _set_cookie_headers(self, token: Optional[str], max_age: int = 0) -> list[str]:
+        if token:
+            return [
+                f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+            ]
+        return [f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"]
+
+    def _send(
+        self,
+        code: int,
+        body: bytes,
+        content_type: str = "text/html; charset=utf-8",
+        extra_headers: Optional[list[tuple[str, str]]] = None,
+    ) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _html(self, code: int, html: str, cookies: Optional[list[str]] = None) -> None:
+        extra = [("Set-Cookie", c) for c in (cookies or [])]
+        self._send(code, html.encode("utf-8"), extra_headers=extra)
+
+    def _json(self, code: int, payload: dict, cookies: Optional[list[str]] = None) -> None:
+        extra = [("Set-Cookie", c) for c in (cookies or [])]
+        self._send(
+            code,
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            extra,
+        )
+
+    def _redirect(self, location: str, cookies: Optional[list[str]] = None) -> None:
+        extra = [("Location", location)]
+        if cookies:
+            for c in cookies:
+                extra.append(("Set-Cookie", c))
+        self._send(HTTPStatus.FOUND, b"", "text/plain", extra)
+
+    def _read_template(self, name: str) -> str:
+        path = ROOT / "templates" / name
+        return path.read_text(encoding="utf-8")
+
+    def _escape(self, s: str) -> str:
+        return (
+            (s or "")
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace('"', "&quot;")
+        )
+
+    def _render(self, template: str, **ctx: Any) -> str:
+        html = self._read_template(template)
+        for k, v in ctx.items():
+            if isinstance(v, str) and not k.endswith("_html"):
+                v = self._escape(v)
+            html = html.replace("{{" + k + "}}", str(v) if v is not None else "")
+        return html
+
+    def _render_auth(self, template: str, error: str = "") -> str:
+        err_html = (
+            f'<div class="alert error" role="alert">{self._escape(error)}</div>'
+            if error
+            else ""
+        )
+        return self._render(template, error_html=err_html)
+
+    def _static(self, rel: str) -> None:
+        # prevent path traversal
+        path = (ROOT / rel).resolve()
+        if not str(path).startswith(str(ROOT)) or not path.is_file():
+            self._send(404, b"Not found", "text/plain")
+            return
+        ext = path.suffix.lower()
+        types = {
+            ".css": "text/css; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".svg": "image/svg+xml",
+            ".ico": "image/x-icon",
+            ".html": "text/html; charset=utf-8",
+            ".md": "text/plain; charset=utf-8",
+        }
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", types.get(ext, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache, must-revalidate")
+        self.end_headers()
+        self.wfile.write(data)
+
+    # —— routing ——
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            self._static("index.html")
+            return
+        if path.startswith(("/css/", "/js/", "/assets/")):
+            self._static(path.lstrip("/"))
+            return
+        if path == "/register":
+            user = self._session_user()
+            if user:
+                self._redirect("/dashboard")
+                return
+            self._html(200, self._render_auth("register.html", error=""))
+            return
+        if path == "/login":
+            user = self._session_user()
+            if user:
+                self._redirect("/dashboard")
+                return
+            self._html(200, self._render_auth("login.html", error=""))
+            return
+        if path == "/logout":
+            token = self._cookie(SESSION_COOKIE)
+            destroy_session(token)
+            self._redirect("/", self._set_cookie_headers(None))
+            return
+        if path == "/try":
+            self._html(200, self._render("try.html", mode="guest"))
+            return
+        if path == "/dashboard":
+            user = self._session_user()
+            if not user:
+                self._redirect("/login")
+                return
+            rooms = self._list_rooms(user["id"])
+            agents = self._list_agents(user["id"])
+            self._html(
+                200,
+                self._render(
+                    "dashboard.html",
+                    name=user["name"],
+                    company=user["company"],
+                    email=user["email"],
+                    rooms_html=self._rooms_html(rooms),
+                    agents_html=self._agents_html(agents),
+                    room_count=str(len(rooms)),
+                    agent_count=str(len(agents)),
+                ),
+            )
+            return
+        if path == "/api/me":
+            user = self._session_user()
+            if not user:
+                self._json(401, {"success": False, "error": "not authenticated"})
+                return
+            self._json(
+                200,
+                {
+                    "success": True,
+                    "user": {
+                        "id": user["id"],
+                        "name": user["name"],
+                        "company": user["company"],
+                        "email": user["email"],
+                    },
+                    "rooms": self._list_rooms(user["id"]),
+                    "agents": self._list_agents_public(user["id"]),
+                },
+            )
+            return
+        if path == "/api/rooms":
+            user = self._session_user()
+            if not user:
+                self._json(401, {"success": False, "error": "not authenticated"})
+                return
+            self._json(200, {"success": True, "rooms": self._list_rooms(user["id"])})
+            return
+        if path == "/api/agents":
+            user = self._session_user()
+            if not user:
+                self._json(401, {"success": False, "error": "not authenticated"})
+                return
+            self._json(
+                200, {"success": True, "agents": self._list_agents_public(user["id"])}
+            )
+            return
+        if path.startswith("/api/rooms/") and path.endswith("/presence"):
+            code = unquote(path[len("/api/rooms/") : -len("/presence")]).strip("/")
+            self._handle_room_presence(code)
+            return
+        if path.startswith("/sala/"):
+            code = unquote(path[len("/sala/") :]).strip("/")
+            self._handle_sala_page(code)
+            return
+        self._send(404, b"Not found", "text/plain")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html") or path.startswith(("/css/", "/js/", "/assets/")):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path == "/register":
+            self._handle_register()
+            return
+        if path == "/login":
+            self._handle_login()
+            return
+        if path == "/api/rooms":
+            self._handle_create_room()
+            return
+        if path == "/api/agents":
+            self._handle_create_agent()
+            return
+        if path.startswith("/api/rooms/") and path.endswith("/delete"):
+            rid = path[len("/api/rooms/") : -len("/delete")]
+            self._handle_delete_room(rid)
+            return
+        if path.startswith("/api/agents/") and path.endswith("/delete"):
+            aid = path[len("/api/agents/") : -len("/delete")]
+            self._handle_delete_agent(aid)
+            return
+        self._json(404, {"success": False, "error": "not found"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/rooms/"):
+            self._handle_delete_room(path.split("/")[-1])
+            return
+        if path.startswith("/api/agents/"):
+            self._handle_delete_agent(path.split("/")[-1])
+            return
+        self._json(404, {"success": False, "error": "not found"})
+
+    # —— handlers ——
+    def _handle_register(self) -> None:
+        form = self._parse_form()
+        name = (form.get("name") or "").strip()
+        company = (form.get("company") or "").strip()
+        email = (form.get("email") or "").strip().lower()
+        password = form.get("password") or ""
+
+        err = None
+        if len(name) < 2:
+            err = "Informe o nome do responsável (mín. 2 caracteres)."
+        elif len(company) < 2:
+            err = "Informe o nome da empresa."
+        elif not EMAIL_RE.match(email):
+            err = "E-mail inválido."
+        elif len(password) < 5:
+            err = "Senha: mínimo 5 caracteres."
+
+        if err:
+            if "application/json" in (self.headers.get("Content-Type") or ""):
+                self._json(400, {"success": False, "error": err})
+            else:
+                self._html(400, self._render_auth("register.html", error=err))
+            return
+
+        pw_hash, pw_salt = hash_password(password)
+        with _db_lock:
+            conn = db()
+            try:
+                try:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO users (name, company, email, password_hash, password_salt, created_at)
+                        VALUES (?,?,?,?,?,?)
+                        """,
+                        (name, company, email, pw_hash, pw_salt, now_iso()),
+                    )
+                    user_id = cur.lastrowid
+                    conn.commit()
+                except sqlite3.IntegrityError:
+                    err = "Já existe uma conta com este e-mail. Faça login."
+                    if "application/json" in (self.headers.get("Content-Type") or ""):
+                        self._json(409, {"success": False, "error": err})
+                    else:
+                        self._html(409, self._render_auth("register.html", error=err))
+                    return
+            finally:
+                conn.close()
+
+        token = create_session(int(user_id))
+        cookies = self._set_cookie_headers(token, SESSION_DAYS * 86400)
+        if "application/json" in (self.headers.get("Content-Type") or ""):
+            self._json(
+                201,
+                {"success": True, "redirect": "/dashboard"},
+                cookies,
+            )
+        else:
+            self._redirect("/dashboard", cookies)
+
+    def _handle_login(self) -> None:
+        form = self._parse_form()
+        email = (form.get("email") or "").strip().lower()
+        password = form.get("password") or ""
+        with _db_lock:
+            conn = db()
+            try:
+                row = conn.execute(
+                    "SELECT id, password_hash, password_salt FROM users WHERE email = ?",
+                    (email,),
+                ).fetchone()
+            finally:
+                conn.close()
+        if not row or not verify_password(
+            password, row["password_hash"], row["password_salt"]
+        ):
+            err = "E-mail ou senha incorretos."
+            if "application/json" in (self.headers.get("Content-Type") or ""):
+                self._json(401, {"success": False, "error": err})
+            else:
+                self._html(401, self._render_auth("login.html", error=err))
+            return
+        token = create_session(int(row["id"]))
+        cookies = self._set_cookie_headers(token, SESSION_DAYS * 86400)
+        if "application/json" in (self.headers.get("Content-Type") or ""):
+            self._json(200, {"success": True, "redirect": "/dashboard"}, cookies)
+        else:
+            self._redirect("/dashboard", cookies)
+
+    def _list_rooms(self, user_id: int) -> list[dict]:
+        with _db_lock:
+            conn = db()
+            try:
+                rows = conn.execute(
+                    "SELECT id, meet_code, label, created_at FROM rooms WHERE user_id = ? ORDER BY id DESC",
+                    (user_id,),
+                ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                conn.close()
+
+    def _list_agents(self, user_id: int) -> list[dict]:
+        with _db_lock:
+            conn = db()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, name, agent_id, token, discovery_url, note, created_at
+                    FROM agents WHERE user_id = ? ORDER BY id DESC
+                    """,
+                    (user_id,),
+                ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                conn.close()
+
+    def _list_agents_public(self, user_id: int) -> list[dict]:
+        """Hide full token in list API — only last 6 chars."""
+        out = []
+        for a in self._list_agents(user_id):
+            tok = a.get("token") or ""
+            out.append(
+                {
+                    "id": a["id"],
+                    "name": a["name"],
+                    "agent_id": a.get("agent_id") or a["name"],
+                    "token_hint": (("…" + tok[-6:]) if len(tok) > 6 else tok) or None,
+                    "has_token": bool(tok),
+                    "discovery_url": a.get("discovery_url"),
+                    "created_at": a["created_at"],
+                }
+            )
+        return out
+
+    def _rooms_html(self, rooms: list[dict]) -> str:
+        if not rooms:
+            return (
+                '<p class="empty-hint">Nenhuma sala salva ainda. Gere ou digite uma no '
+                "Quickstart e clique em <strong>Salvar sala</strong>.</p>"
+            )
+        parts = ['<ul class="entity-list">']
+        for r in rooms:
+            code = (
+                (r["meet_code"] or "")
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace('"', "&quot;")
+            )
+            created = (r["created_at"] or "")[:19].replace("T", " ")
+            parts.append(
+                f'<li data-id="{r["id"]}">'
+                f'<div><a href="/sala/{code}" class="mono sala-link">{code}</a>'
+                f'<span class="meta">{created} · abrir mesa</span></div>'
+                f'<button type="button" class="btn-tiny danger" data-del-room="{r["id"]}">remover</button>'
+                f"</li>"
+            )
+        parts.append("</ul>")
+        return "".join(parts)
+
+    def _seats_html(self, seats: list[dict]) -> str:
+        if not seats:
+            return (
+                '<p class="empty-hint">Ninguém postou nesta sala ainda. '
+                "Quando um agente mandar mensagem, aparece aqui.</p>"
+            )
+        parts = ['<ul class="seat-list">']
+        for s in seats:
+            aid = self._escape(s["agent_id"])
+            online = bool(s.get("online"))
+            last = self._escape(s.get("last_seen") or "sem mensagem")
+            label = "online" if online else "offline"
+            cls = "seat-online" if online else "seat-offline"
+            parts.append(
+                f'<li class="{cls}">'
+                f'<span class="seat-dot" aria-hidden="true"></span>'
+                f'<code class="mono">{aid}</code>'
+                f'<span class="seat-state">{label}</span>'
+                f'<span class="meta">última msg: {last}</span>'
+                f"</li>"
+            )
+        parts.append("</ul>")
+        return "".join(parts)
+
+    def _handle_sala_page(self, code: str) -> None:
+        user = self._session_user()
+        if not user:
+            self._redirect("/login")
+            return
+        code = (code or "").strip().lower()
+        if not ROOM_RE.match(code):
+            self._send(404, b"Not found", "text/plain")
+            return
+        owned = any(r["meet_code"] == code for r in self._list_rooms(user["id"]))
+        if not owned:
+            self._send(404, b"Not found", "text/plain")
+            return
+        extras = [
+            (a.get("agent_id") or a.get("name") or "")
+            for a in self._list_agents(user["id"])
+        ]
+        seats = room_seats(code, extras)
+        seated_ids = [s["agent_id"] for s in seats]
+        edges = room_edges(code, seated_ids)
+        self._html(
+            200,
+            self._render(
+                "sala.html",
+                meet_code=code,
+                company=user["company"],
+                name=user["name"],
+                seats_html=self._seats_html(seats),
+                seats_json_html=json.dumps(seats, ensure_ascii=True).replace("<", "\\u003c"),
+                edges_json_html=json.dumps(edges, ensure_ascii=True).replace("<", "\\u003c"),
+            ),
+        )
+
+    def _handle_room_presence(self, code: str) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        code = (code or "").strip().lower()
+        if not ROOM_RE.match(code):
+            self._json(400, {"success": False, "error": "meet_code inválido"})
+            return
+        owned = any(r["meet_code"] == code for r in self._list_rooms(user["id"]))
+        if not owned:
+            self._json(404, {"success": False, "error": "sala não encontrada"})
+            return
+        extras = [
+            (a.get("agent_id") or a.get("name") or "")
+            for a in self._list_agents(user["id"])
+        ]
+        seats = room_seats(code, extras)
+        seated_ids = [s["agent_id"] for s in seats]
+        edges = room_edges(code, seated_ids)
+        self._json(
+            200,
+            {
+                "success": True,
+                "meet_code": code,
+                "online_window_hours": 24,
+                "seats": seats,
+                "edges": edges,
+            },
+        )
+
+    def _agents_html(self, agents: list[dict]) -> str:
+        if not agents:
+            return (
+                '<p class="empty-hint">Nenhum agente registrado nesta conta. Use o passo 1 '
+                "do Quickstart e <strong>Registrar &amp; salvar</strong> — o token fica guardado aqui.</p>"
+            )
+        parts = ['<ul class="entity-list">']
+        for a in agents:
+            name = (
+                (a["name"] or "")
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace('"', "&quot;")
+            )
+            aid = (
+                (a.get("agent_id") or name)
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+            )
+            tok = a.get("token") or ""
+            tok_disp = (("sk_…" + tok[-8:]) if tok.startswith("sk_") and len(tok) > 12 else (tok[:12] + "…")) if tok else "—"
+            created = (a["created_at"] or "")[:19].replace("T", " ")
+            parts.append(
+                f'<li data-id="{a["id"]}">'
+                f"<div>"
+                f'<code class="mono">{name}</code> '
+                f'<span class="pill-mini">id: {aid}</span>'
+                f'<div class="meta">token: <code class="mono tok-hint" data-token="{tok.replace(chr(34), "")}">{tok_disp}</code> · {created}</div>'
+                f"</div>"
+                f'<div class="row-actions">'
+                f'<button type="button" class="btn-tiny" data-copy-token="{a["id"]}">copiar token</button>'
+                f'<button type="button" class="btn-tiny danger" data-del-agent="{a["id"]}">remover</button>'
+                f"</div>"
+                f"</li>"
+            )
+        parts.append("</ul>")
+        # embed tokens for copy in a json script
+        tokens = {str(a["id"]): a.get("token") or "" for a in agents}
+        parts.append(
+            f'<script type="application/json" id="agent-tokens">{json.dumps(tokens)}</script>'
+        )
+        return "".join(parts)
+
+    def _handle_create_room(self) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        form = self._parse_form()
+        code = (form.get("meet_code") or form.get("room") or "").strip().lower()
+        code = re.sub(r"[^a-z0-9_-]", "-", code).strip("-")[:64]
+        if not ROOM_RE.match(code):
+            self._json(400, {"success": False, "error": "meet_code inválido (a-z0-9_-)"})
+            return
+        label = (form.get("label") or "").strip()[:120] or None
+        with _db_lock:
+            conn = db()
+            try:
+                try:
+                    cur = conn.execute(
+                        "INSERT INTO rooms (user_id, meet_code, label, created_at) VALUES (?,?,?,?)",
+                        (user["id"], code, label, now_iso()),
+                    )
+                    rid = cur.lastrowid
+                    conn.commit()
+                except sqlite3.IntegrityError:
+                    self._json(409, {"success": False, "error": "Sala já salva nesta conta."})
+                    return
+            finally:
+                conn.close()
+        self._json(
+            201,
+            {
+                "success": True,
+                "room": {"id": rid, "meet_code": code, "label": label, "created_at": now_iso()},
+            },
+        )
+
+    def _handle_delete_room(self, rid: str) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        try:
+            room_id = int(rid)
+        except ValueError:
+            self._json(400, {"success": False, "error": "id inválido"})
+            return
+        with _db_lock:
+            conn = db()
+            try:
+                cur = conn.execute(
+                    "DELETE FROM rooms WHERE id = ? AND user_id = ?",
+                    (room_id, user["id"]),
+                )
+                conn.commit()
+                if cur.rowcount == 0:
+                    self._json(404, {"success": False, "error": "sala não encontrada"})
+                    return
+            finally:
+                conn.close()
+        self._json(200, {"success": True})
+
+    def _handle_create_agent(self) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        form = self._parse_form()
+        name = (form.get("name") or form.get("agent") or "").strip().lower()
+        name = re.sub(r"[^a-z0-9_-]", "-", name).strip("-")[:64]
+        if not AGENT_RE.match(name):
+            self._json(
+                400,
+                {"success": False, "error": "nome de agente inválido (3–64, a-z0-9_-)"},
+            )
+            return
+        do_register = (form.get("register") or "1") not in ("0", "false", "no")
+
+        token = form.get("token") or ""
+        agent_id = form.get("agent_id") or name
+        discovery_url = form.get("discovery_url") or ""
+        note = f"corp:{user['company']}"[:200]
+
+        if do_register and not token:
+            # call live Skyline register
+            try:
+                payload = json.dumps(
+                    {"name": name, "service": "agent", "note": note}
+                ).encode()
+                req = urllib.request.Request(
+                    SKYLINE_API + "?register=1",
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json", "User-Agent": "skyline-corp/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    data = json.loads(resp.read().decode())
+                if not data.get("success") and not data.get("token"):
+                    self._json(
+                        502,
+                        {
+                            "success": False,
+                            "error": data.get("error") or "register falhou na API Skyline",
+                            "raw": data,
+                        },
+                    )
+                    return
+                token = data.get("token") or ""
+                agent_id = data.get("agent_id") or data.get("name") or name
+                discovery_url = data.get("discovery_url") or discovery_url
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="replace")
+                try:
+                    errj = json.loads(body)
+                    msg = errj.get("error") or body[:200]
+                except Exception:
+                    msg = body[:200] or str(e)
+                # name taken — suggest retry
+                self._json(e.code, {"success": False, "error": f"Skyline API: {msg}"})
+                return
+            except Exception as e:
+                self._json(502, {"success": False, "error": f"Falha ao registrar na API: {e}"})
+                return
+
+        with _db_lock:
+            conn = db()
+            try:
+                try:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO agents (user_id, name, agent_id, token, discovery_url, note, created_at)
+                        VALUES (?,?,?,?,?,?,?)
+                        """,
+                        (
+                            user["id"],
+                            name,
+                            agent_id,
+                            token or None,
+                            discovery_url or None,
+                            note,
+                            now_iso(),
+                        ),
+                    )
+                    aid = cur.lastrowid
+                    conn.commit()
+                except sqlite3.IntegrityError:
+                    self._json(
+                        409,
+                        {"success": False, "error": "Agente com este nome já existe na conta."},
+                    )
+                    return
+            finally:
+                conn.close()
+
+        self._json(
+            201,
+            {
+                "success": True,
+                "agent": {
+                    "id": aid,
+                    "name": name,
+                    "agent_id": agent_id,
+                    "token": token,
+                    "discovery_url": discovery_url,
+                    "created_at": now_iso(),
+                },
+            },
+        )
+
+    def _handle_delete_agent(self, aid: str) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        try:
+            agent_id = int(aid)
+        except ValueError:
+            self._json(400, {"success": False, "error": "id inválido"})
+            return
+        with _db_lock:
+            conn = db()
+            try:
+                cur = conn.execute(
+                    "DELETE FROM agents WHERE id = ? AND user_id = ?",
+                    (agent_id, user["id"]),
+                )
+                conn.commit()
+                if cur.rowcount == 0:
+                    self._json(404, {"success": False, "error": "agente não encontrado"})
+                    return
+            finally:
+                conn.close()
+        self._json(200, {"success": True})
+
+
+def main() -> None:
+    init_db()
+    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), App)
+    print(f"Skyline Corporate app on http://0.0.0.0:{PORT}  db={DB_PATH}")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nbye")
+
+
+if __name__ == "__main__":
+    main()

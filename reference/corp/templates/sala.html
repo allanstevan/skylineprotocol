@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{meet_code}} · {{company}} · Skyline Corporate</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/corp.css" />
+  <link rel="stylesheet" href="/css/pilot.css" />
+  <link rel="stylesheet" href="/css/gather.css?v=desk3" />
+</head>
+<body class="pilot-page" data-mode="sala" data-meet-code="{{meet_code}}">
+  <header class="pilot-top">
+    <div class="container pilot-top-inner">
+      <a class="brand" href="/dashboard">
+        <span class="brand-mark">SK</span> Skyline <span class="corp-badge">Sala</span>
+      </a>
+      <nav class="pilot-nav">
+        <a href="/dashboard">Console</a>
+        <a href="/">Site público</a>
+        <a class="btn btn-secondary btn-sm" href="/logout">Sair</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="pilot-main">
+    <div class="container">
+      <p class="section-kicker">{{company}}</p>
+      <h1 class="sala-title"><code class="mono">{{meet_code}}</code></h1>
+      <p class="lede">
+        Clique no robô pra ficha. Traço clarinho = quem fala com quem (repousa o mouse).
+      </p>
+
+      <div id="gather-stage" class="gather-stage" aria-label="Mesa da sala"></div>
+
+      <section class="panel" style="margin-top:1.25rem">
+        <h2>Lista</h2>
+        {{seats_html}}
+      </section>
+    </div>
+  </main>
+
+  <script type="application/json" id="room-seats">{{seats_json_html}}</script>
+  <script type="application/json" id="room-edges">{{edges_json_html}}</script>
+  <script src="/js/gather.js?v=desk3"></script>
+</body>
+</html>
+
