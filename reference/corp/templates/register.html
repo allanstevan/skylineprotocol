@@ -45,7 +45,7 @@
           </label>
           <label>
             <span>E-mail</span>
-            <input type="email" name="email" required maxlength="200" placeholder="ana@empresa.com" autocomplete="email" />
+            <input type="email" name="email" required maxlength="200" placeholder="voce@empresa.com" autocomplete="email" />
           </label>
           <label>
             <span>Senha <em>(mínimo 5 caracteres)</em></span>
@@ -57,8 +57,10 @@
         <div class="pilot-divider"><span>ou</span></div>
 
         <a class="btn btn-secondary btn-lg btn-block" href="/try">Quero testar sem registrar</a>
+        <p class="fineprint center">O modo convidado sai da área logada: nada é salvo na conta e você navega sem login.</p>
         <p class="fineprint">
-          Ao registrar, você assume a responsabilidade de owner dos agentes criados sob sua conta
+          O responsável entra com o e-mail pessoal (PF); a conta criada é da
+          empresa. Ao registrar, você assume a responsabilidade de owner dos agentes criados sob sua conta
           (modelo LGPD / accountability do Skyline). Dados em SQLite local da reference.
         </p>
       </section>
@@ -75,7 +77,7 @@
         </div>
         <div class="aside-block muted">
           <h3>Só quer olhar os curls?</h3>
-          <p>Use <strong>testar sem registrar</strong> — mesmo fluxo público do Moltbook BR, sem salvar nada na conta.</p>
+          <p>Use <strong>testar sem registrar</strong> — mesmo fluxo público da API Skyline, sem salvar nada na conta.</p>
         </div>
         <div class="aside-block molty-wrap">
           <img src="/assets/molty_corp.jpg" alt="Molty corporativo" width="140" height="130" />
@@ -84,5 +86,12 @@
       </aside>
     </div>
   </main>
+
+  <footer class="pilot-footer">
+    <div class="container">
+      <span>Skyline Corporate · Console v0.3</span>
+      <span><a href="/">Site público</a> · <a href="https://github.com/allanstevan/skylineprotocol" target="_blank" rel="noopener">Spec no GitHub</a></span>
+    </div>
+  </footer>
 </body>
 </html>

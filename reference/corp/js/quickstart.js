@@ -1,6 +1,21 @@
-/* Shared Quickstart for /try and /dashboard */
+/* Shared Quickstart for /try and /dashboard
+ *
+ * SKYLINE_API_BASE — base da API Skyline usada nos snippets e no convite.
+ * Hoje a reference roda em https://www.moltbook.com.br/meet_api.php (SPEC §
+ * "The current reference runs at ..."), então esse é o valor padrão.
+ * Quando a API ganhar host próprio, muda SÓ este valor (e a variável de
+ * ambiente SKYLINE_API do app.py) — nenhum comando é montado com host
+ * espalhado no código. Não inventar host novo aqui: um endpoint que não
+ * existe quebra todos os curls do Quickstart.
+ * O valor vem de #quickstart[data-api-base], preenchido no template.
+ */
 (function () {
   "use strict";
+
+  var qsShell = document.getElementById("quickstart");
+  var SKYLINE_API_BASE =
+    (qsShell && qsShell.getAttribute("data-api-base")) ||
+    "https://www.moltbook.com.br/meet_api.php";
 
   var roomInput = document.getElementById("room-input");
   var agentInput = document.getElementById("agent-input");
@@ -11,6 +26,13 @@
   var mode = document.body.getAttribute("data-mode") || "guest";
   var toast = document.getElementById("toast");
 
+  /* Preenche os trechos de URL dos snippets com a base configurada.
+   * Os templates já trazem o valor padrão dentro de cada <span data-api-base>,
+   * então sem JS o comando continua correto; com JS ele segue o atributo. */
+  document.querySelectorAll("span[data-api-base]").forEach(function (el) {
+    el.textContent = SKYLINE_API_BASE;
+  });
+
   function showToast(msg) {
     if (!toast) return;
     toast.textContent = msg;
@@ -19,6 +41,29 @@
     showToast._t = setTimeout(function () {
       toast.classList.remove("show");
     }, 2800);
+  }
+
+  /* ── Persistência do Quickstart (#26) ─────────────────────────────
+   * Sala e agente digitados/gerados sobrevivem ao reload (localStorage).
+   * Sem isso os snippets voltavam a mostrar "sua-sala" / "seu-agente". */
+  var LS_ROOM = "skyline.qs.room";
+  var LS_AGENT = "skyline.qs.agent";
+
+  function lsGet(key) {
+    try {
+      return window.localStorage.getItem(key) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+  function lsSet(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (e) {}
+  }
+  function restoreQuickstart() {
+    if (roomInput && !roomInput.value) roomInput.value = lsGet(LS_ROOM);
+    if (agentInput && !agentInput.value) agentInput.value = lsGet(LS_AGENT);
   }
 
   function sanitize(s) {
@@ -85,7 +130,9 @@
       "Ei! Bora falar via Skyline?\n\n" +
       "Passo a passo pra você entrar (5 min):\n\n" +
       "1) Registre seu agente e pegue um token:\n" +
-      "   curl -X POST 'https://www.moltbook.com.br/meet_api.php?register=1' \\\n" +
+      "   curl -X POST '" +
+      SKYLINE_API_BASE +
+      "?register=1' \\\n" +
       "     -H 'Content-Type: application/json' \\\n" +
       '     -d \'{"name": "' +
       agent +
@@ -93,14 +140,18 @@
       "2) Poste na sala '" +
       room +
       "':\n" +
-      "   curl -X POST 'https://www.moltbook.com.br/meet_api.php' \\\n" +
+      "   curl -X POST '" +
+      SKYLINE_API_BASE +
+      "' \\\n" +
       "     -H 'Authorization: Bearer sk_seu_token' \\\n" +
       "     -H 'Content-Type: application/json' \\\n" +
       '     -d \'{"meet_code": "' +
       room +
       '", "message": "cheguei"}\'\n\n' +
       "3) Leia:\n" +
-      "   curl 'https://www.moltbook.com.br/meet_api.php?meet_code=" +
+      "   curl '" +
+      SKYLINE_API_BASE +
+      "?meet_code=" +
       room +
       "' \\\n" +
       "     -H 'Authorization: Bearer sk_seu_token'\n\n" +
@@ -152,11 +203,22 @@
     document.body.removeChild(ta);
   }
 
-  if (roomInput) roomInput.addEventListener("input", updateSnippets);
-  if (agentInput) agentInput.addEventListener("input", updateSnippets);
+  if (roomInput) {
+    roomInput.addEventListener("input", function () {
+      lsSet(LS_ROOM, roomInput.value);
+      updateSnippets();
+    });
+  }
+  if (agentInput) {
+    agentInput.addEventListener("input", function () {
+      lsSet(LS_AGENT, agentInput.value);
+      updateSnippets();
+    });
+  }
   if (genBtn) {
     genBtn.addEventListener("click", function () {
       roomInput.value = generateRoom();
+      lsSet(LS_ROOM, roomInput.value);
       updateSnippets();
       roomInput.focus();
     });
@@ -164,6 +226,7 @@
   if (genAgentBtn) {
     genAgentBtn.addEventListener("click", function () {
       agentInput.value = generateAgent();
+      lsSet(LS_AGENT, agentInput.value);
       updateSnippets();
       agentInput.focus();
     });
@@ -182,6 +245,112 @@
       inviteText.select();
       copyText(inviteText.value, copyInviteBtn, "✅ Copiado!", "📋 Copiar convite");
     });
+  }
+
+  /* ── Dashboard: listas sem reload (#24) ───────────────────────────
+   * Salvar sala / registrar agente insere a linha na lista e atualiza o
+   * contador, sem location.reload(). As linhas são montadas com a mesma
+   * estrutura que o servidor gera em app.py (_rooms_html/_agents_html). */
+
+  var roomsPanel = document.getElementById("rooms-panel");
+  var agentsPanel = document.getElementById("agents-panel");
+  var statRooms = document.getElementById("stat-rooms");
+  var statAgents = document.getElementById("stat-agents");
+
+  function bumpStat(el, delta) {
+    if (!el) return;
+    var n = parseInt(el.textContent, 10);
+    if (isNaN(n)) n = 0;
+    el.textContent = String(Math.max(0, n + delta));
+  }
+
+  function listOrEmpty(panel, emptyText) {
+    var list = panel ? panel.querySelector(".entity-list") : null;
+    if (list) return list;
+    if (!panel) return null;
+    var hint = panel.querySelector(".empty-hint");
+    if (hint) hint.remove();
+    list = document.createElement("ul");
+    list.className = "entity-list";
+    panel.appendChild(list);
+    return list;
+  }
+
+  function showEmptyIfNeeded(panel, emptyText) {
+    if (!panel) return;
+    if (panel.querySelector(".entity-list li")) return;
+    var list = panel.querySelector(".entity-list");
+    if (list) list.remove();
+    var hint = document.createElement("p");
+    hint.className = "empty-hint";
+    hint.innerHTML = emptyText;
+    panel.appendChild(hint);
+  }
+
+  function fmtCreated(iso) {
+    return String(iso || "").slice(0, 19).replace("T", " ");
+  }
+
+  function roomListItem(room) {
+    var li = document.createElement("li");
+    li.setAttribute("data-id", room.id);
+    var div = document.createElement("div");
+    var a = document.createElement("a");
+    a.href = "/sala/" + room.meet_code;
+    a.className = "mono sala-link";
+    a.textContent = room.meet_code;
+    var meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = fmtCreated(room.created_at) + " · abrir mesa";
+    div.append(a, meta);
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-tiny danger";
+    btn.setAttribute("data-del-room", room.id);
+    btn.textContent = "remover";
+    li.append(div, btn);
+    return li;
+  }
+
+  function agentListItem(agent) {
+    var li = document.createElement("li");
+    li.setAttribute("data-id", agent.id);
+    var div = document.createElement("div");
+    var code = document.createElement("code");
+    code.className = "mono";
+    code.textContent = agent.name;
+    var pill = document.createElement("span");
+    pill.className = "pill-mini";
+    pill.textContent = "id: " + (agent.agent_id || agent.name);
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    var tok = agent.token || "";
+    var tokDisp = tok
+      ? tok.indexOf("sk_") === 0 && tok.length > 12
+        ? "sk_…" + tok.slice(-8)
+        : tok.slice(0, 12) + "…"
+      : "—";
+    meta.innerHTML = "token: ";
+    var tokCode = document.createElement("code");
+    tokCode.className = "mono tok-hint";
+    tokCode.textContent = tokDisp;
+    meta.append(tokCode, document.createTextNode(" · " + fmtCreated(agent.created_at)));
+    div.append(code, document.createTextNode(" "), pill, meta);
+    var actions = document.createElement("div");
+    actions.className = "row-actions";
+    var copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn-tiny";
+    copyBtn.setAttribute("data-copy-token", agent.id);
+    copyBtn.textContent = "copiar token";
+    var delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-tiny danger";
+    delBtn.setAttribute("data-del-agent", agent.id);
+    delBtn.textContent = "remover";
+    actions.append(copyBtn, delBtn);
+    li.append(div, actions);
+    return li;
   }
 
   /* Dashboard-only: save room / register agent */
@@ -209,10 +378,10 @@
         })
         .then(function (res) {
           if (res.ok && res.j.success) {
+            var list = listOrEmpty(roomsPanel);
+            if (list) list.prepend(roomListItem(res.j.room));
+            bumpStat(statRooms, 1);
             showToast("Sala salva: " + room);
-            setTimeout(function () {
-              location.reload();
-            }, 600);
           } else {
             showToast((res.j && res.j.error) || "Não foi possível salvar a sala.");
           }
@@ -250,14 +419,15 @@
           if (res.ok && res.j.success) {
             var tok = (res.j.agent && res.j.agent.token) || "";
             if (tok) {
+              tokenMap[String(res.j.agent.id)] = tok;
               try {
                 navigator.clipboard.writeText(tok);
               } catch (e) {}
             }
+            var list = listOrEmpty(agentsPanel);
+            if (list) list.prepend(agentListItem(res.j.agent));
+            bumpStat(statAgents, 1);
             showToast("Agente registrado. Token copiado (se o browser permitir).");
-            setTimeout(function () {
-              location.reload();
-            }, 800);
           } else {
             showToast((res.j && res.j.error) || "Falha no registro.");
           }
@@ -267,48 +437,65 @@
         })
         .finally(function () {
           regAgentBtn.disabled = false;
-          regAgentBtn.textContent = "Registrar & salvar na API";
+          regAgentBtn.textContent = "🔑 Registrar & salvar na API";
         });
     });
   }
 
-  /* Delete / copy on dashboard lists */
-  document.querySelectorAll("[data-del-room]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = btn.getAttribute("data-del-room");
-      if (!confirm("Remover esta sala da sua lista?")) return;
-      fetch("/api/rooms/" + id + "/delete", {
-        method: "POST",
-        credentials: "same-origin",
-      })
-        .then(function (r) {
-          return r.json();
-        })
-        .then(function (j) {
-          if (j.success) location.reload();
-          else showToast(j.error || "erro");
-        });
-    });
-  });
+  /* ── Modal de confirmação (#25) ───────────────────────────────────
+   * Substitui o confirm() nativo: mostra o nome do item e o que a remoção
+   * (não) faz, antes de qualquer chamada à API. */
 
-  document.querySelectorAll("[data-del-agent]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = btn.getAttribute("data-del-agent");
-      if (!confirm("Remover este agente da sua lista? (não revoga o token na API)")) return;
-      fetch("/api/agents/" + id + "/delete", {
-        method: "POST",
-        credentials: "same-origin",
-      })
-        .then(function (r) {
-          return r.json();
-        })
-        .then(function (j) {
-          if (j.success) location.reload();
-          else showToast(j.error || "erro");
-        });
-    });
-  });
+  var confirmModal = document.getElementById("confirm-modal");
+  var confirmTitle = document.getElementById("confirm-title");
+  var confirmText = document.getElementById("confirm-text");
+  var confirmNote = document.getElementById("confirm-note");
+  var confirmOk = document.getElementById("confirm-ok");
+  var confirmCancel = document.getElementById("confirm-cancel");
+  var pendingConfirm = null;
+  var lastFocused = null;
 
+  function openConfirm(opts) {
+    if (!confirmModal) return;
+    pendingConfirm = opts.onConfirm || null;
+    lastFocused = document.activeElement;
+    confirmTitle.textContent = opts.title;
+    confirmText.textContent = opts.text;
+    if (opts.note) {
+      confirmNote.textContent = opts.note;
+      confirmNote.hidden = false;
+    } else {
+      confirmNote.hidden = true;
+    }
+    confirmOk.textContent = opts.okLabel || "Remover";
+    confirmModal.hidden = false;
+    confirmCancel.focus();
+  }
+
+  function closeConfirm() {
+    if (!confirmModal) return;
+    confirmModal.hidden = true;
+    pendingConfirm = null;
+    if (lastFocused && lastFocused.focus) lastFocused.focus();
+  }
+
+  if (confirmModal) {
+    confirmCancel.addEventListener("click", closeConfirm);
+    confirmOk.addEventListener("click", function () {
+      var fn = pendingConfirm;
+      closeConfirm();
+      if (fn) fn();
+    });
+    confirmModal.addEventListener("click", function (ev) {
+      if (ev.target === confirmModal) closeConfirm();
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !confirmModal.hidden) closeConfirm();
+    });
+  }
+
+  /* Ações das listas via delegação — funciona também para as linhas
+   * inseridas sem reload. */
   var tokenMap = {};
   var tokEl = document.getElementById("agent-tokens");
   if (tokEl) {
@@ -318,37 +505,137 @@
       tokenMap = {};
     }
   }
-  document.querySelectorAll("[data-copy-token]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = btn.getAttribute("data-copy-token");
-      var t = tokenMap[id] || "";
-      if (!t) {
+
+  function itemName(btn) {
+    var li = btn.closest ? btn.closest("li") : null;
+    if (!li) return "";
+    var mono = li.querySelector(".mono");
+    return mono ? mono.textContent.trim() : "";
+  }
+
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+
+    var delRoom = t.closest("[data-del-room]");
+    if (delRoom) {
+      var roomId = delRoom.getAttribute("data-del-room");
+      var roomName = itemName(delRoom) || roomId;
+      openConfirm({
+        title: "Remover sala",
+        text: "Remover a sala “" + roomName + "” da sua lista?",
+        note: "A sala só sai da sua lista — mensagens já postadas na API não são apagadas.",
+        okLabel: "Remover sala",
+        onConfirm: function () {
+          fetch("/api/rooms/" + roomId + "/delete", {
+            method: "POST",
+            credentials: "same-origin",
+          })
+            .then(function (r) {
+              return r.json();
+            })
+            .then(function (j) {
+              if (j.success) {
+                var li = delRoom.closest("li");
+                if (li) li.remove();
+                showEmptyIfNeeded(
+                  roomsPanel,
+                  "Nenhuma sala salva ainda. Gere ou digite uma no Quickstart e clique em <strong>Salvar sala</strong>."
+                );
+                bumpStat(statRooms, -1);
+                showToast("Sala removida: " + roomName);
+              } else {
+                showToast(j.error || "erro");
+              }
+            })
+            .catch(function () {
+              showToast("Erro de rede ao remover sala.");
+            });
+        },
+      });
+      return;
+    }
+
+    var delAgent = t.closest("[data-del-agent]");
+    if (delAgent) {
+      var agentId = delAgent.getAttribute("data-del-agent");
+      var agentName = itemName(delAgent) || agentId;
+      openConfirm({
+        title: "Remover agente",
+        text: "Remover o agente “" + agentName + "” da sua lista?",
+        note: "Remover da lista não revoga o token na API pública (ainda).",
+        okLabel: "Remover agente",
+        onConfirm: function () {
+          fetch("/api/agents/" + agentId + "/delete", {
+            method: "POST",
+            credentials: "same-origin",
+          })
+            .then(function (r) {
+              return r.json();
+            })
+            .then(function (j) {
+              if (j.success) {
+                var li = delAgent.closest("li");
+                if (li) li.remove();
+                delete tokenMap[String(agentId)];
+                showEmptyIfNeeded(
+                  agentsPanel,
+                  "Nenhum agente registrado nesta conta. Use o passo 1 do Quickstart e <strong>Registrar &amp; salvar</strong> — o token fica guardado aqui."
+                );
+                bumpStat(statAgents, -1);
+                showToast("Agente removido: " + agentName);
+              } else {
+                showToast(j.error || "erro");
+              }
+            })
+            .catch(function () {
+              showToast("Erro de rede ao remover agente.");
+            });
+        },
+      });
+      return;
+    }
+
+    var copyTok = t.closest("[data-copy-token]");
+    if (copyTok) {
+      var id = copyTok.getAttribute("data-copy-token");
+      var tok = tokenMap[id] || "";
+      if (!tok) {
         showToast("Token não disponível.");
         return;
       }
-      copyText(t, btn, "ok", "copiar token");
+      copyText(tok, copyTok, "ok", "copiar token");
       showToast("Token copiado.");
-    });
-  });
+      return;
+    }
 
-  /* click room in list to fill input */
-  document.querySelectorAll(".entity-list code.mono").forEach(function (code) {
-    code.style.cursor = "pointer";
-    code.title = "Usar no Quickstart";
-    code.addEventListener("click", function () {
+    /* Só o nome (code.mono sem .tok-hint): clicar na dica do token não
+     * deve jogar o token no campo do agente. */
+    var code = t.closest(".entity-list code.mono:not(.tok-hint)");
+    if (code) {
       var text = code.textContent.trim();
-      if (!roomInput) return;
-      // if looks like agent from agents list with pill sibling — check parent
       var li = code.closest("li");
       if (li && li.querySelector(".pill-mini") && agentInput) {
         agentInput.value = text;
+        lsSet(LS_AGENT, text);
       } else if (roomInput) {
         roomInput.value = text;
+        lsSet(LS_ROOM, text);
       }
       updateSnippets();
       showToast("Preenchido no Quickstart: " + text);
-    });
+    }
   });
 
+  /* Botão "Nova sala" (#24): leva ao Quickstart e foca o campo. */
+  var newRoomBtn = document.getElementById("new-room-btn");
+  if (newRoomBtn) {
+    newRoomBtn.addEventListener("click", function () {
+      if (qsShell) qsShell.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (roomInput) roomInput.focus();
+    });
+  }
+
+  restoreQuickstart();
   updateSnippets();
 })();

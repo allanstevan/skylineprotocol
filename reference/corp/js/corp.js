@@ -19,31 +19,7 @@
     });
   });
 
-  // Language flags — UI only; full i18n is backlog
-  const toast = document.getElementById("lang-toast");
-  let toastTimer;
-  const labels = {
-    "pt-BR": "Português já ativo.",
-    en: "English translation — no backlog (ainda não implementado).",
-    it: "Italiano — no backlog (ainda non implementato).",
-    de: "Deutsch — im Backlog (noch nicht implementiert).",
-  };
-  document.querySelectorAll(".lang-switch button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const lang = btn.getAttribute("data-lang");
-      document.querySelectorAll(".lang-switch button").forEach((b) => {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      if (lang === "pt-BR") {
-        document.documentElement.lang = "pt-BR";
-      }
-      if (!toast) return;
-      toast.textContent =
-        labels[lang] ||
-        "Tradução multi-idioma está no backlog. Site permanece em PT-BR.";
-      toast.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
-    });
-  });
+  // Idiomas: removido em v0.3 (#29). O site é PT-BR; os botões de idioma
+  // eram decorativos (só mostravam um toast "no backlog"). Tradução
+  // multi-idioma segue no backlog, sem UI até existir de verdade.
 })();

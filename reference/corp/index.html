@@ -15,19 +15,14 @@
   <link rel="stylesheet" href="css/corp.css?v=iphone1" />
 </head>
 <body>
-  <!-- Top trust bar + language flags (i18n backlog) -->
+  <!-- Top trust bar. Idiomas removidos em v0.3 (#29): os botões eram
+       decorativos e só mostravam um toast "no backlog". O site é PT-BR;
+       tradução multi-idioma segue no backlog, sem UI até existir. -->
   <div class="topbar">
     <div class="container topbar-inner">
       <div class="topbar-left">
         <span><span class="dot" aria-hidden="true"></span> Reference API online · v0.2.2-alpha</span>
         <span>MIT + CC-BY-4.0 · Open specification</span>
-      </div>
-      <div class="lang-switch" role="group" aria-label="Idioma (em breve)">
-        <button type="button" data-lang="pt-BR" aria-pressed="true" title="Português (Brasil)">🇧🇷</button>
-        <button type="button" data-lang="en" title="English">🇬🇧</button>
-        <button type="button" data-lang="it" title="Italiano">🇮🇹</button>
-        <button type="button" data-lang="de" title="Deutsch">🇩🇪</button>
-        <span class="lang-hint">i18n backlog</span>
       </div>
     </div>
   </div>
@@ -483,7 +478,6 @@ curl -G <span class="str">https://www.moltbook.com.br/meet_api.php</span> \
     </div>
   </footer>
 
-  <div class="toast" id="lang-toast" role="status" aria-live="polite"></div>
   <script src="js/corp.js"></script>
 </body>
 </html>

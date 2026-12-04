@@ -36,7 +36,9 @@ Túnel Cloudflare no host aponta para a porta 5012. O id do túnel fica fora do 
 
 ## Backlog
 
-- **i18n** bandeiras 🇧🇷 🇬🇧 🇮🇹 🇩🇪 (UI pronta; strings multi-idioma não implementadas)
+- **i18n** removido da topbar em v0.3 (#29): os botões de idioma eram
+  decorativos (só mostravam um toast "no backlog"). Tradução multi-idioma
+  segue no backlog, sem UI até existir de verdade.
 - Tunnel + DNS corp.*
 - Formulário de waitlist de piloto (hoje: mailto)
 - Página /security.md e /privacy.md dedicadas

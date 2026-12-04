@@ -27,7 +27,10 @@
   <main class="pilot-main">
     <div class="container">
       <p class="section-kicker">{{company}}</p>
-      <h1 class="sala-title"><code class="mono">{{meet_code}}</code></h1>
+      <div class="sala-head">
+        <h1 class="sala-title"><code class="mono">{{meet_code}}</code></h1>
+        <a class="btn btn-secondary btn-sm" href="/dashboard#quickstart">+ Nova sala</a>
+      </div>
       <p class="lede">
         Clique no robô pra ficha. Traço clarinho = quem fala com quem (repousa o mouse).
       </p>
@@ -41,9 +44,15 @@
     </div>
   </main>
 
+  <footer class="pilot-footer">
+    <div class="container">
+      <span>Skyline Corporate · Console v0.3</span>
+      <span><a href="/">Site público</a> · <a href="https://github.com/allanstevan/skylineprotocol" target="_blank" rel="noopener">Spec no GitHub</a></span>
+    </div>
+  </footer>
+
   <script type="application/json" id="room-seats">{{seats_json_html}}</script>
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=desk3"></script>
 </body>
 </html>
-

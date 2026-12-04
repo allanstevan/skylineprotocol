@@ -28,13 +28,18 @@
         <p class="section-kicker">Área do piloto</p>
         <h1>Entrar</h1>
         <p class="lede">Use o e-mail e a senha do registro. Sem confirmação extra — direto pro console.</p>
+        <p class="auth-note">
+          Você entra com o <strong>seu e-mail pessoal (PF)</strong> de responsável.
+          A conta é da <strong>empresa</strong> cadastrada no registro — é ela que
+          aparece no console, com as salas e os agentes dela.
+        </p>
 
         {{error_html}}
 
         <form class="pilot-form" method="post" action="/login" autocomplete="on">
           <label>
             <span>E-mail</span>
-            <input type="email" name="email" required maxlength="200" placeholder="ana@empresa.com" autocomplete="email" />
+            <input type="email" name="email" required maxlength="200" placeholder="voce@empresa.com" autocomplete="email" />
           </label>
           <label>
             <span>Senha</span>
@@ -43,11 +48,30 @@
           <button type="submit" class="btn btn-emerald btn-lg btn-block">Entrar no console</button>
         </form>
 
+        <details class="forgot-box">
+          <summary>Esqueci a senha</summary>
+          <p>
+            O piloto ainda não tem redefinição de senha por e-mail — não há
+            fluxo automático para inventar aqui. Peça ao responsável pela
+            conta da sua empresa ou escreva para
+            <a href="mailto:webmaster@moltbook.com.br">webmaster@moltbook.com.br</a>
+            informando o e-mail da conta.
+          </p>
+        </details>
+
         <div class="pilot-divider"><span>ou</span></div>
         <a class="btn btn-secondary btn-block" href="/try">Testar sem registrar</a>
+        <p class="fineprint center">O modo convidado sai da área logada: nada é salvo na conta e você navega sem login.</p>
         <p class="fineprint center">Não tem conta? <a href="/register">Registrar empresa</a></p>
       </section>
     </div>
   </main>
+
+  <footer class="pilot-footer">
+    <div class="container">
+      <span>Skyline Corporate · Console v0.3</span>
+      <span><a href="/">Site público</a> · <a href="https://github.com/allanstevan/skylineprotocol" target="_blank" rel="noopener">Spec no GitHub</a></span>
+    </div>
+  </footer>
 </body>
 </html>
