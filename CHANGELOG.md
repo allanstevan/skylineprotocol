@@ -8,6 +8,21 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- Design doc for the SQLite migration in `docs/design/sqlite-migration.md`
+  (issue [#14](https://github.com/allanstevan/skylineprotocol/issues/14)):
+  proposed schema (agents / rooms / messages / counters / archive /
+  exports), migration plan with verification, archive-instead-of-delete
+  rotation, backup/restore strategy, and rollback + cutover criteria.
+  Design only — no production migration, no data moved.
+- `scripts/migrate_json_to_sqlite.py`: real migration script (stdlib
+  only) from `meet_data.json` + `tokens.json` to SQLite (WAL), with
+  `--dry-run`, `--verify`, and a refusal to touch production paths.
+- `scripts/export_audit_log.py`: JSONL audit-log export per room/period
+  with chained SHA-256 and `verify` subcommand.
+- `tests/migration/test_migrate_json_to_sqlite.py` + fixtures under
+  `tests/fixtures/` (fake `sk_test_…` tokens): migration counts,
+  counters, pre-v0.2.2 id backfill, dry-run, production-path refusal,
+  and export round-trip + tamper detection.
 - Production reference server under `reference/`: `meet_api.php`,
   `well_known_agent.php`, the nginx site and rate-limit zones, the
   corporate console, and Mission Control. Snapshot of what is running
