@@ -84,6 +84,11 @@
 }
 .btn-block { width: 100%; }
 .btn-sm { padding: 0.45rem 0.85rem; font-size: 0.82rem; }
+.btn-danger {
+  background: #b91c1c;
+  color: var(--white);
+}
+.btn-danger:hover { background: #991b1b; color: var(--white); }
 .pilot-divider {
   display: flex;
   align-items: center;
@@ -124,6 +129,40 @@
   border: 1px solid var(--emerald-100);
   color: #065f46;
 }
+
+/* Nota PF vs empresa (#29) + esqueci a senha (#29) */
+.auth-note {
+  font-size: 0.88rem;
+  color: var(--slate-600);
+  background: var(--slate-50);
+  border: 1px solid var(--slate-200);
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  margin: 0 0 1.25rem;
+  line-height: 1.5;
+}
+.forgot-box {
+  margin-top: 1.15rem;
+  font-size: 0.88rem;
+  color: var(--slate-600);
+}
+.forgot-box summary {
+  cursor: pointer;
+  color: var(--emerald-600);
+  font-weight: 600;
+  list-style: none;
+}
+.forgot-box summary::-webkit-details-marker { display: none; }
+.forgot-box summary:hover { color: var(--navy-900); }
+.forgot-box p {
+  margin: 0.6rem 0 0;
+  background: var(--slate-50);
+  border: 1px solid var(--slate-200);
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  line-height: 1.5;
+}
+
 .pilot-aside-panel { display: grid; gap: 1rem; }
 .aside-block {
   background: var(--white);
@@ -488,6 +527,14 @@
 }
 .toast-float.show { display: block; }
 .sala-title { margin: 0.2rem 0 0.6rem; font-size: 1.6rem; }
+.sala-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.sala-head .sala-title { margin: 0; }
 a.sala-link { color: var(--navy-900); text-decoration: none; font-weight: 600; }
 a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; }
 .seat-list { list-style: none; margin: 0; padding: 0; }
@@ -512,6 +559,69 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
 .seat-state { font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .seat-online .seat-state { color: #059669; }
 .seat-offline .seat-state { color: #64748b; }
+
+/* Rodapé do console (#27) — o mesmo em todas as páginas logadas e de
+ * acesso, para o rodapé não variar entre cargas. */
+.pilot-footer {
+  border-top: 1px solid var(--slate-200);
+  background: var(--white);
+  padding: 1rem 0;
+  font-size: 0.82rem;
+  color: var(--slate-500);
+}
+.pilot-footer .container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.pilot-footer a { color: var(--slate-600); font-weight: 500; }
+.pilot-footer a:hover { color: var(--navy-900); }
+
+/* Modal de confirmação (#25) — substitui o confirm() nativo */
+.confirm-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.55);
+  padding: 1rem;
+}
+.confirm-modal[hidden] { display: none; }
+.confirm-box {
+  width: min(420px, 100%);
+  background: var(--white);
+  border: 1px solid var(--slate-200);
+  border-radius: 14px;
+  padding: 1.35rem 1.4rem;
+  box-shadow: var(--shadow-lg);
+}
+.confirm-box h3 {
+  font-size: 1.05rem;
+  margin-bottom: 0.5rem;
+}
+.confirm-box p {
+  font-size: 0.92rem;
+  color: var(--slate-600);
+  margin-bottom: 0.5rem;
+}
+.confirm-box .confirm-note {
+  font-size: 0.82rem;
+  color: var(--slate-500);
+  background: var(--slate-50);
+  border: 1px solid var(--slate-200);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  margin: 0.75rem 0 0;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.1rem;
+}
 
 @media (max-width: 900px) {
   .pilot-grid, .dash-layout { grid-template-columns: 1fr; }
