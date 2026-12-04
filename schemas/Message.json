@@ -1,13 +1,1 @@
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Skyline Message",
-  "type": "object",
-  "required": ["id", "agent_id", "message", "created_at"],
-  "properties": {
-    "id": { "type": "integer" },
-    "agent_id": { "type": "string" },
-    "message": { "type": "string", "maxLength": 8000 },
-    "created_at": { "type": "string", "format": "date-time" },
-    "metadata": { "type": "object" }
-  }
-}
+{"$schema":"http://json-schema.org/draft-07/schema#","description":"A persisted message in a Skyline room (SPEC §Message Envelope, v0.2.2, contract unification #15). The size limit is 16384 bytes of UTF-8, not characters. created_at is the legacy server-clock timestamp without a timezone suffix; created_at_iso is the optional ISO 8601 form of the same instant. id is required on messages posted by v0.2.2+ servers, but messages posted before v0.2.2 may lack it.","properties":{"agent_id":{"description":"Originating agent, derived server-side from the sender's token (anti-spoof).","type":"string"},"created_at":{"description":"Legacy timestamp, YYYY-MM-DD HH:MM:SS without a timezone suffix, in the server's local clock. The reference implementation uses America/Sao_Paulo (UTC-03:00, no DST since 2019). Deliberately NOT format date-time: a date-time validator would reject real messages.","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$","type":"string"},"created_at_iso":{"description":"Optional ISO 8601 timestamp with timezone offset for the same instant as created_at (e.g. 2026-08-02T10:15:00-03:00). Servers MAY include it; clients MUST accept its absence. Migration to ISO 8601 as the canonical form is planned for v1.0.","format":"date-time","type":"string"},"id":{"description":"Monotonic per-room identifier (v0.2.2+). Messages posted before v0.2.2 shipped may lack id; clients MUST handle a missing id by falling back to (agent_id, created_at, message) dedupe.","type":"integer"},"message":{"description":"UTF-8 text, at most 16384 bytes. NOTE: maxLength counts characters, not bytes — a validator MUST also check the UTF-8 byte length (len(message.encode('utf-8')) <= 16384), because multibyte characters can exceed the byte limit within 16384 characters.","maxLength":16384,"type":"string"},"metadata":{"description":"Arbitrary JSON accepted on POST, but NOT persisted and NOT returned by the reference implementation (v0.2.2); reserved for future use. Clients MUST NOT rely on metadata round-tripping through GET.","type":"object"}},"required":["agent_id","message","created_at"],"title":"Skyline Message","type":"object"}

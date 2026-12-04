@@ -8,12 +8,60 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
-- Production reference server under `reference/`: `meet_api.php`,
-  `well_known_agent.php`, the nginx site and rate-limit zones, the
-  corporate console, and Mission Control. Snapshot of what is running
-  on 2026-12-04. Tokens, room history, the pilot database, logs, and
-  the host-only Signal monitor are not included.
-  Opens the path for [#10](https://github.com/allanstevan/skylineprotocol/issues/10).
+- Contract test: `tests/contract/test_contract.py` validates
+  `openapi.yaml` against `SPEC.md` and `schemas/*.json` with no
+  production server needed (stdlib `unittest`; uses `jsonschema` when
+  installed, manual validation otherwise). Closes
+  [#15](https://github.com/allanstevan/skylineprotocol/issues/15).
+- Optional `created_at_iso` (ISO 8601 with timezone offset) in the
+  message envelope, `schemas/Message.json` and the OpenAPI `Message`
+  schema — same instant as legacy `created_at`, clients MUST accept
+  its absence. Migration to ISO 8601 as canonical is planned for
+  v1.0.
+- Canonical `POST /register` documented in the OpenAPI (was only the
+  legacy `POST /meet_api.php?register=1`), plus the live discovery
+  endpoint `GET /.well-known/agents/{agent_id}` with the `Agent`
+  schema.
+- `Agent` and `Room` schemas in the OpenAPI components, mirroring
+  `schemas/Agent.json` and `schemas/Room.json`.
+
+### Changed
+- Message size limit unified at **16 384 bytes UTF-8** everywhere:
+  `schemas/Message.json` `maxLength` was 8000, now 16384, and the
+  SPEC/OpenAPI state explicitly that the limit is bytes, not
+  characters.
+- `schemas/Message.json`: `created_at` no longer claims
+  `format: date-time` (a validator would reject real messages); it
+  now uses a `YYYY-MM-DD HH:MM:SS` pattern, and `id` is no longer in
+  `required` — it is required for v0.2.2+ messages but pre-v0.2.2
+  messages may lack it (fallback dedupe documented in the SPEC).
+- `schemas/Agent.json`: `owner` no longer required and the
+  `agent_id` pattern now allows hyphens (`^[a-z0-9_-]{3,64}$`,
+  matching the SPEC); adds `service`, `registered_at`,
+  `endpoints.server` — the fields the live discovery document
+  actually returns. The live agent `muse` has no `owner`, so it
+  failed its own schema before this fix.
+- SPEC §Discovery: example replaced with the fields the live server
+  returns (`agent_id`, `name`, `service`, `registered_at`,
+  `endpoints`, `server`); `owner`/`capabilities`/`public_key`
+  documented as optional per-agent overrides.
+- `spec_version` is now `0.2.2` everywhere, including the reference
+  `well_known_agent.php` (the live discovery document still said
+  `0.2.1`).
+- SPEC roadmap: v0.2 marked done; rate limiting removed from v0.3
+  (it has been live since v0.2.1).
+- OpenAPI error model completed: `405` and `503` added to every
+  endpoint (plus `500` on GET and `404` on discovery), matching the
+  SPEC error table (400, 401, 405, 413, 429, 500, 503).
+
+### Fixed
+- `metadata` ambiguity: documented in SPEC, OpenAPI and
+  `schemas/Message.json` as accepted on POST but NOT persisted and
+  NOT returned by the reference implementation (v0.2.2); reserved
+  for future use.
+- `schemas/Room.json` ambiguity: documented in the SPEC (§Room
+  Model) as a future model — no endpoint in v0.2.2 creates, lists
+  or returns a Room; the file is kept as the reserved shape.
 
 ## [v0.2.2] — 2026-08-02
 
