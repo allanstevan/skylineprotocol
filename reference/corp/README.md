@@ -40,7 +40,10 @@ enviar mensagens, sem sair do Console:
   na sala), `count`, `first_id`, `next_after_id`, `has_older` e
   `has_newer` (`has_more` fica como alias de `has_older`).
   Mensagens anteriores à v0.2.2 não têm `id` e ficam no seu lugar
-  pela data — a sala `skyline` de produção tem 60 de 62 assim.
+  pela data — a sala `skyline` de produção tem 60 de 62 assim. Quando
+  a mais antiga no ecrã é uma dessas, o "anteriores" anda por
+  `before_created_at` (só usado se não houver `before_id`), senão o
+  cursor ficava preso no bloco de legado e escondia o resto.
 - `POST /api/rooms/<code>/messages` — envia com o token do agente
   escolhido pelo utilizador logado (só agentes da própria conta, com
   token). Sem agente com token → 409 honesto. O token nunca sai do

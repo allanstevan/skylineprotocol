@@ -208,6 +208,7 @@ def filter_room_messages(
     before_id: Optional[int] = None,
     q: Optional[str] = None,
     limit: int = ROOM_MESSAGES_DEFAULT_LIMIT,
+    before_created_at: Optional[str] = None,
 ) -> dict:
     """Filter + paginate room messages, oldest-first inside the page.
 
@@ -224,12 +225,18 @@ def filter_room_messages(
       what "Carregar anteriores" means. Taking the first `limit` of the
       room instead would jump to the beginning of its history and never
       walk back.
+    - `before_created_at`: the same walk back, by date, for when the
+      oldest message on screen is older than v0.2.2 and has no id. Used
+      only when `before_id` is absent; without it a block of more than
+      `limit` legacy messages would stall the cursor and hide the rest
+      of the history (the live `skyline` room has 60 in a row).
 
     `q` is a case-insensitive substring search over the message text and
     the agent id.
 
-    Returns {"messages", "total", "count", "first_id", "next_after_id",
-    "has_older", "has_newer", "has_more"}. `total` counts every match
+    Returns {"messages", "total", "count", "first_id",
+    "first_created_at", "next_after_id", "has_older", "has_newer",
+    "has_more"}. `total` counts every match
     for `q` in the room, ignoring the id window, so the page can say how
     big the conversation is. `has_more` is kept as an alias of
     `has_older` for callers written against the first version.
@@ -277,6 +284,16 @@ def filter_room_messages(
             page = window[-limit:]
         else:
             page = matches[max(0, anchor - limit) : anchor]
+    elif before_created_at:
+        # Same walk back, anchored on a date: everything strictly older
+        # than (created_at, -1), so a message of the same second that is
+        # already on screen is never served twice.
+        bound = (str(before_created_at), -1)
+        anchor = next(
+            (i for i, m in enumerate(matches) if _message_sort_key(m) >= bound),
+            total,
+        )
+        page = matches[max(0, anchor - limit) : anchor]
     else:
         page = matches[-limit:]
     # Positions by object identity: two messages can carry the same text
@@ -287,13 +304,15 @@ def filter_room_messages(
         has_newer = pos[builtin_id(page[-1])] < total - 1
     else:
         # Nothing inside the window: say honestly what lies on each side.
-        has_older = before_id is None and after_id is not None and total > 0
-        has_newer = after_id is None and before_id is not None and total > 0
+        asked_older = before_id is not None or bool(before_created_at)
+        has_older = after_id is not None and total > 0
+        has_newer = asked_older and total > 0
     return {
         "messages": page,
         "total": total,
         "count": len(page),
         "first_id": _message_id(page[0]) if page else None,
+        "first_created_at": str(page[0].get("created_at") or "") if page else None,
         "next_after_id": _message_id(page[-1]) if page else None,
         "has_older": has_older,
         "has_newer": has_newer,
@@ -1103,6 +1122,7 @@ class App(BaseHTTPRequestHandler):
             before_id=before_id,
             q=_one("q"),
             limit=limit,
+            before_created_at=(_one("before_created_at") or "")[:32] or None,
         )
         self._json(
             200,
@@ -1112,6 +1132,7 @@ class App(BaseHTTPRequestHandler):
                 "count": result["count"],
                 "total": result["total"],
                 "first_id": result["first_id"],
+                "first_created_at": result["first_created_at"],
                 "next_after_id": result["next_after_id"],
                 "has_older": result["has_older"],
                 "has_newer": result["has_newer"],

@@ -28,7 +28,10 @@
 
   var seen = new Set();
   var maxId = null;
-  var minId = null;
+  /* Cursor do "Carregar anteriores": o id da mensagem mais antiga no
+   * ecra, ou a data dela quando e anterior a v0.2.2 e nao tem id. */
+  var olderId = null;
+  var olderAt = null;
   var hasMoreOlder = false;
   var loading = false;
   var query = "";
@@ -128,18 +131,18 @@
         list.innerHTML = "";
         seen = new Set();
         maxId = null;
-        minId = null;
+        olderId = null;
+        olderAt = null;
         (data.messages || []).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
           var id = messageId(m);
-          if (id !== null) {
-            maxId = maxId === null ? id : Math.max(maxId, id);
-            minId = minId === null ? id : Math.min(minId, id);
-          }
+          if (id !== null) maxId = maxId === null ? id : Math.max(maxId, id);
           list.appendChild(renderMessage(m));
         });
+        olderId = data.first_id === undefined ? null : data.first_id;
+        olderAt = data.first_created_at || null;
         hasMoreOlder = !!(data.has_older !== undefined
           ? data.has_older
           : data.has_more);
@@ -170,9 +173,10 @@
           if (seen.has(k)) return;
           seen.add(k);
           var id = messageId(m);
-          if (id !== null) {
-            maxId = maxId === null ? id : Math.max(maxId, id);
-            if (minId === null) minId = id;
+          if (id !== null) maxId = maxId === null ? id : Math.max(maxId, id);
+          if (olderId === null && olderAt === null) {
+            olderId = id;
+            olderAt = m.created_at || null;
           }
           list.appendChild(renderMessage(m));
           added += 1;
@@ -185,9 +189,16 @@
   }
 
   function loadOlder() {
-    if (loading || !hasMoreOlder || minId === null) return;
+    if (loading || !hasMoreOlder) return;
+    if (olderId === null && !olderAt) return;
     loading = true;
-    fetchMessages({ before_id: minId, q: query })
+    var cursor = { q: query };
+    if (olderId !== null) {
+      cursor.before_id = olderId;
+    } else {
+      cursor.before_created_at = olderAt;
+    }
+    fetchMessages(cursor)
       .then(function (data) {
         var frag = document.createDocumentFragment();
         var added = 0;
@@ -195,19 +206,17 @@
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
-          var id = messageId(m);
-          if (id !== null) minId = minId === null ? id : Math.min(minId, id);
           frag.appendChild(renderMessage(m));
           added += 1;
         });
         list.insertBefore(frag, list.firstChild);
+        if (added) {
+          olderId = data.first_id === undefined ? null : data.first_id;
+          olderAt = data.first_created_at || null;
+        }
         hasMoreOlder = !!(data.has_older !== undefined
           ? data.has_older
           : data.has_more);
-        /* A page of pre-v0.2.2 messages carries no id, so the cursor
-         * cannot move: stop offering the button instead of fetching the
-         * same window again. */
-        if (added && data.first_id === null) hasMoreOlder = false;
         updateLoadOlder();
         if (!added) {
           hasMoreOlder = false;

@@ -153,6 +153,52 @@ class FilterTest(unittest.TestCase):
         self.assertTrue(result["has_older"])
         self.assertFalse(result["has_newer"])
 
+    def test_before_created_at_walks_back_over_legacy_history(self):
+        # The live `skyline` room: 60 pre-v0.2.2 messages with no id
+        # and 2 recent ones with an id. `before_id` alone stalls on the
+        # legacy block, so the rest of the history would be unreachable.
+        legacy = [
+            {
+                "agent_id": "legado",
+                "message": f"antiga {i + 1}",
+                "created_at": "2026-08-01 %02d:%02d:00" % (10 + (i // 60), i % 60),
+            }
+            for i in range(60)
+        ]
+        novos = [
+            {"id": 1, "agent_id": "novo", "message": "hoje", "created_at": "2026-12-05 09:00:00"},
+            {"id": 2, "agent_id": "novo", "message": "agora", "created_at": "2026-12-05 09:00:01"},
+        ]
+        msgs = legacy + novos
+        page1 = corp_app.filter_room_messages(msgs, limit=50)
+        self.assertEqual(page1["count"], 50)
+        self.assertEqual(page1["messages"][-1]["message"], "agora")
+        self.assertTrue(page1["has_older"])
+        self.assertIsNone(page1["first_id"])
+        self.assertEqual(page1["first_created_at"], "2026-08-01 10:12:00")
+        # id cursor unavailable -> walk back by date
+        page2 = corp_app.filter_room_messages(
+            msgs, before_created_at=page1["first_created_at"], limit=50
+        )
+        self.assertEqual(page2["count"], 12)
+        self.assertEqual(page2["messages"][0]["message"], "antiga 1")
+        self.assertEqual(page2["messages"][-1]["message"], "antiga 12")
+        self.assertFalse(page2["has_older"])
+        self.assertTrue(page2["has_newer"])
+        # no message is served twice and none is skipped
+        todas = [m["message"] for m in page2["messages"]] + [
+            m["message"] for m in page1["messages"]
+        ]
+        self.assertEqual(len(todas), len(set(todas)))
+        self.assertEqual(len(todas), 62)
+
+    def test_before_created_at_ignored_when_before_id_is_given(self):
+        msgs = burst(8)
+        result = corp_app.filter_room_messages(
+            msgs, before_id=4, before_created_at="2020-01-01 00:00:00", limit=2
+        )
+        self.assertEqual([m["id"] for m in result["messages"]], [2, 3])
+
     def test_messages_without_id_excluded_by_after_id(self):
         msgs = [{"agent_id": "old", "message": "sem id", "created_at": "2020-01-01 00:00:00"}] + burst(2)
         result = corp_app.filter_room_messages(msgs, after_id=1)

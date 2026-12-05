@@ -28,7 +28,9 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   com 339). As mensagens anteriores à v0.2.2, que não têm `id`,
   passam a ficar no seu lugar pela data (a sala `skyline` tem 60 de
   62 assim) e a resposta ganhou `has_older`/`has_newer`/`first_id`
-  em vez de um `has_more` ambíguo.
+  em vez de um `has_more` ambíguo, mais um cursor por data
+  (`before_created_at`) para o "anteriores" não ficar preso num bloco
+  de mensagens legadas maior que a página.
 - Contract test: `tests/contract/test_contract.py` validates
   `openapi.yaml` against `SPEC.md` and `schemas/*.json` with no
   production server needed (stdlib `unittest`; uses `jsonschema` when
