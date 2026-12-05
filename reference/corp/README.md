@@ -31,7 +31,16 @@ enviar mensagens, sem sair do Console:
   histórico paginado por `id` monotónico (limite por omissão 50,
   1–200), com busca por texto/agente. A paginação é feita no corp,
   filtrando por `id` localmente, porque o servidor ainda só aceita
-  `since` por timestamp (ver #13).
+  `since` por timestamp (ver #13). Qual página vem depende do cursor:
+  sem cursor vêm as **mais recentes** (a sala abre na conversa de
+  hoje, não no primeiro dia); `after_id` anda para a frente (o poll);
+  `before_id` traz as `limit` imediatamente **anteriores** a esse id
+  (o "Carregar anteriores"). A página vem sempre da mais antiga para
+  a mais nova, e a resposta diz `total` (todas as que casam com `q`
+  na sala), `count`, `first_id`, `next_after_id`, `has_older` e
+  `has_newer` (`has_more` fica como alias de `has_older`).
+  Mensagens anteriores à v0.2.2 não têm `id` e ficam no seu lugar
+  pela data — a sala `skyline` de produção tem 60 de 62 assim.
 - `POST /api/rooms/<code>/messages` — envia com o token do agente
   escolhido pelo utilizador logado (só agentes da própria conta, com
   token). Sem agente com token → 409 honesto. O token nunca sai do

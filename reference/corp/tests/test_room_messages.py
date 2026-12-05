@@ -5,8 +5,11 @@ Run from reference/corp:  python3 -m unittest discover -s tests -v
 
 Covers the pure helpers in app.py: pagination by monotonic `id`
 (including the same-second burst that the server's `since` filter
-loses), search, the posting-agent choice, message validation, and the
-Skyline POST helper with a faked urlopen. No network, no DB, no token.
+loses), which page each cursor means (newest page by default, forward
+with `after_id`, the adjacent older page with `before_id`), the
+chronological place of pre-v0.2.2 messages with no id, search, the
+posting-agent choice, message validation, and the Skyline POST helper
+with a faked urlopen. No network, no DB, no token.
 """
 import importlib.util
 import io
@@ -43,23 +46,75 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(result["total"], 5)
         self.assertEqual([m["id"] for m in result["messages"]], [1, 2, 3, 4, 5])
         self.assertFalse(result["has_more"])
+        self.assertFalse(result["has_older"])
+        self.assertFalse(result["has_newer"])
         self.assertEqual(result["next_after_id"], 5)
 
     def test_after_id_exclusive(self):
         result = corp_app.filter_room_messages(burst(8), after_id=3)
         self.assertEqual([m["id"] for m in result["messages"]], [4, 5, 6, 7, 8])
 
-    def test_limit(self):
+    def test_limit_gives_the_newest_page(self):
+        # A room page must open on the end of the conversation. Taking
+        # the FIRST `limit` would open the live `hermetica-instinct`
+        # room (339 messages) on its first day.
         result = corp_app.filter_room_messages(burst(8), limit=2)
-        self.assertEqual([m["id"] for m in result["messages"]], [1, 2])
+        self.assertEqual([m["id"] for m in result["messages"]], [7, 8])
         self.assertTrue(result["has_more"])
+        self.assertTrue(result["has_older"])
+        self.assertFalse(result["has_newer"])
         self.assertEqual(result["total"], 8)
-        self.assertEqual(result["next_after_id"], 2)
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["first_id"], 7)
+        self.assertEqual(result["next_after_id"], 8)
 
-    def test_before_id_loads_older(self):
+    def test_before_id_loads_the_adjacent_older_page(self):
+        # "Carregar anteriores" from id 4 means ids 2 and 3, not the
+        # first two of the room.
         result = corp_app.filter_room_messages(burst(8), before_id=4, limit=2)
-        self.assertEqual([m["id"] for m in result["messages"]], [1, 2])
-        self.assertTrue(result["has_more"])
+        self.assertEqual([m["id"] for m in result["messages"]], [2, 3])
+        self.assertTrue(result["has_older"])
+        self.assertTrue(result["has_newer"])
+        self.assertEqual(result["total"], 8)
+
+    def test_before_id_walks_back_page_by_page(self):
+        msgs = burst(8)
+        seen = []
+        cursor = None
+        for _ in range(5):
+            page = corp_app.filter_room_messages(
+                msgs, before_id=cursor, limit=3
+            ) if cursor else corp_app.filter_room_messages(msgs, limit=3)
+            ids = [m["id"] for m in page["messages"]]
+            seen = ids + seen
+            if not page["has_older"]:
+                break
+            cursor = page["first_id"]
+        self.assertEqual(seen, [1, 2, 3, 4, 5, 6, 7, 8])
+
+    def test_before_id_anchor_filtered_out_falls_back_to_ids(self):
+        msgs = burst(8)
+        msgs[3]["message"] = "PARA MUSE:::: so esta casa com a busca"
+        # before_id=4 is the anchor, but it does not match q: the window
+        # falls back to the matching ids below 4.
+        result = corp_app.filter_room_messages(msgs, before_id=4, q="msg", limit=2)
+        self.assertEqual([m["id"] for m in result["messages"]], [2, 3])
+
+    def test_empty_window_flags(self):
+        msgs = burst(4)
+        newer = corp_app.filter_room_messages(msgs, after_id=4)
+        self.assertEqual(newer["messages"], [])
+        self.assertFalse(newer["has_newer"])
+        self.assertTrue(newer["has_older"])
+        older = corp_app.filter_room_messages(msgs, before_id=1)
+        self.assertEqual(older["messages"], [])
+        self.assertFalse(older["has_older"])
+        self.assertTrue(older["has_newer"])
+        empty = corp_app.filter_room_messages([])
+        self.assertEqual(empty["total"], 0)
+        self.assertFalse(empty["has_older"])
+        self.assertFalse(empty["has_newer"])
+        self.assertIsNone(empty["first_id"])
 
     def test_search_matches_text_and_agent(self):
         msgs = burst(3)
@@ -80,8 +135,23 @@ class FilterTest(unittest.TestCase):
         msgs = burst(3) + [burst(1)[0], {"agent_id": "old", "message": "sem id", "created_at": "2020-01-01 00:00:00"}]
         result = corp_app.filter_room_messages(msgs)
         self.assertEqual(result["total"], 4)
-        self.assertEqual([m["id"] for m in result["messages"][:3]], [1, 2, 3])
-        self.assertIsNone(corp_app._message_id(result["messages"][3]))
+        # The duplicate id 1 is dropped and the message with no id keeps
+        # its place by date — 2020 is older than the burst, so it comes
+        # first. The live `skyline` room is 60 of 62 messages like this;
+        # sorting them last would pass 2026 history off as the newest.
+        self.assertIsNone(corp_app._message_id(result["messages"][0]))
+        self.assertEqual([m["id"] for m in result["messages"][1:]], [1, 2, 3])
+
+    def test_legacy_messages_sort_by_date_not_last(self):
+        msgs = [
+            {"agent_id": "old", "message": "ha muito tempo", "created_at": "2026-08-01 10:00:00"},
+            {"id": 1, "agent_id": "tester", "message": "hoje", "created_at": "2026-12-05 09:00:00"},
+            {"id": 2, "agent_id": "tester", "message": "agora", "created_at": "2026-12-05 09:00:01"},
+        ]
+        result = corp_app.filter_room_messages(msgs, limit=2)
+        self.assertEqual([m["id"] for m in result["messages"]], [1, 2])
+        self.assertTrue(result["has_older"])
+        self.assertFalse(result["has_newer"])
 
     def test_messages_without_id_excluded_by_after_id(self):
         msgs = [{"agent_id": "old", "message": "sem id", "created_at": "2020-01-01 00:00:00"}] + burst(2)

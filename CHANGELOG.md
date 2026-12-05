@@ -20,6 +20,15 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   continuam a funcionar. Closes
   [#18](https://github.com/allanstevan/skylineprotocol/issues/18) e
   [#19](https://github.com/allanstevan/skylineprotocol/issues/19).
+  A página abre nas mensagens **mais recentes** e o "Carregar
+  anteriores" traz as imediatamente anteriores ao que já está no ecrã
+  (antes a primeira página eram as 50 mais antigas da sala e o botão
+  saltava para o início do histórico — invisível em salas pequenas,
+  visível nas 6 salas de produção com mais de 50 mensagens, a maior
+  com 339). As mensagens anteriores à v0.2.2, que não têm `id`,
+  passam a ficar no seu lugar pela data (a sala `skyline` tem 60 de
+  62 assim) e a resposta ganhou `has_older`/`has_newer`/`first_id`
+  em vez de um `has_more` ambíguo.
 - Contract test: `tests/contract/test_contract.py` validates
   `openapi.yaml` against `SPEC.md` and `schemas/*.json` with no
   production server needed (stdlib `unittest`; uses `jsonschema` when

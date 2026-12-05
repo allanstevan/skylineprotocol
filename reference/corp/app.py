@@ -158,6 +158,8 @@ def load_room_messages(meet_code: str) -> list[dict]:
 # filters by `id` locally, the same approach as examples/skyline_client.py
 # (PR #33) until the server accepts `after_id`/`limit`.
 
+builtin_id = id  # the builtin, used for positions by identity below
+
 MESSAGE_MAX_BYTES = 16384
 ROOM_MESSAGES_DEFAULT_LIMIT = 50
 ROOM_MESSAGES_MAX_LIMIT = 200
@@ -172,9 +174,12 @@ def _message_id(m: dict) -> Optional[int]:
 
 def _message_sort_key(m: dict) -> tuple:
     mid = _message_id(m)
-    # Messages with an id first, in id order; pre-v0.2.2 messages without
-    # an id last, in created_at order.
-    return (mid is None, mid if mid is not None else 0, str(m.get("created_at") or ""))
+    # Chronological order: `created_at` first, the monotonic `id` as the
+    # tiebreaker inside the same second. Pre-v0.2.2 messages have no id
+    # and keep their place by date instead of being pushed to the end of
+    # the room — the live `skyline` room is 60 legacy messages out of 62,
+    # and sorting them last would show 2026's history as the newest talk.
+    return (str(m.get("created_at") or ""), mid if mid is not None else -1)
 
 
 def parse_int_param(raw: Optional[str], default: int, minimum: int, maximum: int) -> int:
@@ -204,12 +209,30 @@ def filter_room_messages(
     q: Optional[str] = None,
     limit: int = ROOM_MESSAGES_DEFAULT_LIMIT,
 ) -> dict:
-    """Filter + paginate room messages by monotonic `id`.
+    """Filter + paginate room messages, oldest-first inside the page.
 
-    Returns {"messages", "total", "next_after_id", "has_more"} where
-    `total` counts matches before the limit is applied. `after_id` and
-    `before_id` are exclusive bounds; `q` is a case-insensitive
-    substring search over the message text and the agent id.
+    A page always reads oldest → newest, but WHICH page depends on the
+    window asked for:
+
+    - no `after_id`/`before_id`: the **newest** `limit` matches, so a
+      room with 339 messages opens on today's conversation instead of
+      its first day;
+    - `after_id`: the first `limit` messages newer than that id — the
+      15 s poll walking forward (exclusive, id-based, so a message
+      without an id is never re-delivered);
+    - `before_id`: the `limit` messages immediately **before** that id —
+      what "Carregar anteriores" means. Taking the first `limit` of the
+      room instead would jump to the beginning of its history and never
+      walk back.
+
+    `q` is a case-insensitive substring search over the message text and
+    the agent id.
+
+    Returns {"messages", "total", "count", "first_id", "next_after_id",
+    "has_older", "has_newer", "has_more"}. `total` counts every match
+    for `q` in the room, ignoring the id window, so the page can say how
+    big the conversation is. `has_more` is kept as an alias of
+    `has_older` for callers written against the first version.
     """
     ordered = sorted(messages, key=_message_sort_key)
     seen: set[int] = set()
@@ -222,28 +245,59 @@ def filter_room_messages(
             seen.add(mid)
         deduped.append(m)
     needle = (q or "").strip().lower()
-    out = []
-    for m in deduped:
-        mid = _message_id(m)
-        if after_id is not None:
-            if mid is None or mid <= after_id:
-                continue
-        if before_id is not None:
-            if mid is None or mid >= before_id:
-                continue
-        if needle:
-            hay = f"{m.get('message') or ''} {m.get('agent_id') or ''}".lower()
-            if needle not in hay:
-                continue
-        out.append(m)
-    total = len(out)
-    page = out[: max(1, limit)]
-    last_id = _message_id(page[-1]) if page else None
+    if needle:
+        matches = [
+            m
+            for m in deduped
+            if needle in f"{m.get('message') or ''} {m.get('agent_id') or ''}".lower()
+        ]
+    else:
+        matches = deduped
+    total = len(matches)
+    limit = max(1, limit)
+    if after_id is not None:
+        window = [
+            m
+            for m in matches
+            if _message_id(m) is not None and _message_id(m) > after_id
+        ]
+        page = window[:limit]
+    elif before_id is not None:
+        anchor = next(
+            (i for i, m in enumerate(matches) if _message_id(m) == before_id), None
+        )
+        if anchor is None:
+            # The cursor message is not in `matches` (filtered out by
+            # `q`, or gone): fall back to the ids strictly below it.
+            window = [
+                m
+                for m in matches
+                if _message_id(m) is not None and _message_id(m) < before_id
+            ]
+            page = window[-limit:]
+        else:
+            page = matches[max(0, anchor - limit) : anchor]
+    else:
+        page = matches[-limit:]
+    # Positions by object identity: two messages can carry the same text
+    # and second, so `.index()` would answer with the wrong one.
+    pos = {builtin_id(m): i for i, m in enumerate(matches)}
+    if page:
+        has_older = pos[builtin_id(page[0])] > 0
+        has_newer = pos[builtin_id(page[-1])] < total - 1
+    else:
+        # Nothing inside the window: say honestly what lies on each side.
+        has_older = before_id is None and after_id is not None and total > 0
+        has_newer = after_id is None and before_id is not None and total > 0
     return {
         "messages": page,
         "total": total,
-        "next_after_id": last_id,
-        "has_more": total > len(page),
+        "count": len(page),
+        "first_id": _message_id(page[0]) if page else None,
+        "next_after_id": _message_id(page[-1]) if page else None,
+        "has_older": has_older,
+        "has_newer": has_newer,
+        "has_more": has_older,
     }
 
 
@@ -1055,9 +1109,12 @@ class App(BaseHTTPRequestHandler):
             {
                 "success": True,
                 "meet_code": code,
-                "count": len(result["messages"]),
+                "count": result["count"],
                 "total": result["total"],
+                "first_id": result["first_id"],
                 "next_after_id": result["next_after_id"],
+                "has_older": result["has_older"],
+                "has_newer": result["has_newer"],
                 "has_more": result["has_more"],
                 "messages": result["messages"],
             },

@@ -1,7 +1,10 @@
 /* Skyline Corporate — room messages (#18/#19).
  *
  * Full conversation view for /sala/<meet_code>: history, "Carregar
- * anteriores", search and a composer. Polls every 15 s with after_id,
+ * anteriores", search and a composer. The first load asks for the
+ * NEWEST page (no cursor) so a busy room opens on today's talk;
+ * "Carregar anteriores" walks back with before_id and the poll walks
+ * forward with after_id. Polls every 15 s with after_id,
  * so two messages in the same second are never lost (the server's
  * `since` filter is timestamp-based and strictly greater — see #13).
  * Until the server accepts after_id/limit (#13), the corp filters by
@@ -23,7 +26,7 @@
   var toast = document.getElementById("room-toast");
   var toastTimer = null;
 
-  var seenIds = new Set();
+  var seen = new Set();
   var maxId = null;
   var minId = null;
   var hasMoreOlder = false;
@@ -51,6 +54,22 @@
   function messageId(m) {
     var id = parseInt(m.id, 10);
     return isNaN(id) ? null : id;
+  }
+
+  /* Dedupe key. Messages from before v0.2.2 have no id, so they fall
+   * back to agent + timestamp + text; without this they would be
+   * appended again every time the same window is fetched. */
+  function keyOf(m) {
+    var id = messageId(m);
+    if (id !== null) return "id:" + id;
+    return (
+      "legacy:" +
+      (m.agent_id || m.agent || "") +
+      "|" +
+      (m.created_at || "") +
+      "|" +
+      (m.message || "")
+    );
   }
 
   function renderMessage(m) {
@@ -107,20 +126,23 @@
     fetchMessages({ q: query })
       .then(function (data) {
         list.innerHTML = "";
-        seenIds = new Set();
+        seen = new Set();
         maxId = null;
         minId = null;
         (data.messages || []).forEach(function (m) {
+          var k = keyOf(m);
+          if (seen.has(k)) return;
+          seen.add(k);
           var id = messageId(m);
           if (id !== null) {
-            if (seenIds.has(id)) return;
-            seenIds.add(id);
             maxId = maxId === null ? id : Math.max(maxId, id);
             minId = minId === null ? id : Math.min(minId, id);
           }
           list.appendChild(renderMessage(m));
         });
-        hasMoreOlder = !!data.has_more;
+        hasMoreOlder = !!(data.has_older !== undefined
+          ? data.has_older
+          : data.has_more);
         updateLoadOlder();
         setStatus(
           data.total
@@ -144,10 +166,11 @@
       .then(function (data) {
         var added = 0;
         (data.messages || []).forEach(function (m) {
+          var k = keyOf(m);
+          if (seen.has(k)) return;
+          seen.add(k);
           var id = messageId(m);
           if (id !== null) {
-            if (seenIds.has(id)) return;
-            seenIds.add(id);
             maxId = maxId === null ? id : Math.max(maxId, id);
             if (minId === null) minId = id;
           }
@@ -169,19 +192,28 @@
         var frag = document.createDocumentFragment();
         var added = 0;
         (data.messages || []).forEach(function (m) {
+          var k = keyOf(m);
+          if (seen.has(k)) return;
+          seen.add(k);
           var id = messageId(m);
-          if (id !== null) {
-            if (seenIds.has(id)) return;
-            seenIds.add(id);
-            minId = Math.min(minId, id);
-          }
+          if (id !== null) minId = minId === null ? id : Math.min(minId, id);
           frag.appendChild(renderMessage(m));
           added += 1;
         });
         list.insertBefore(frag, list.firstChild);
-        hasMoreOlder = !!data.has_more;
+        hasMoreOlder = !!(data.has_older !== undefined
+          ? data.has_older
+          : data.has_more);
+        /* A page of pre-v0.2.2 messages carries no id, so the cursor
+         * cannot move: stop offering the button instead of fetching the
+         * same window again. */
+        if (added && data.first_id === null) hasMoreOlder = false;
         updateLoadOlder();
-        if (!added) setStatus("Não há mensagens anteriores.");
+        if (!added) {
+          hasMoreOlder = false;
+          updateLoadOlder();
+          setStatus("Não há mensagens anteriores.");
+        }
       })
       .catch(function (err) {
         setStatus("Falha ao carregar anteriores: " + err.message);
