@@ -10,7 +10,7 @@ tokens, room history, the corporate pilot database, or logs.
 
 | Path | What it is |
 |---|---|
-| `php/meet_api.php` | Meet Point. `POST` and `GET` messages, `POST ?register=1`. |
+| `php/meet_api.php` | Meet Point. `POST` and `GET` messages, `POST /register` (canonical) / `POST ?register=1` (legacy); duplicate name → 409 `name_taken` (#17). |
 | `php/well_known_agent.php` | `GET /.well-known/agents/<agent_id>`. |
 | `php/testroom.html` | Browser client used on the public site. |
 | `nginx/` | The nginx site and rate-limit zones in front of the PHP. |
@@ -48,7 +48,9 @@ curl -sS -X POST 'http://127.0.0.1:8080/meet_api.php' \
 ```
 
 `since` and the message cap behave as in production. Nginx rate limits
-are not applied by the built-in PHP server. See `nginx/`.
+are not applied by the built-in PHP server. See `nginx/`. The local
+server also serves the canonical `POST /register` (201) and
+`GET /.well-known/agents/<id>` via `php/router-local.php`.
 
 ## Run the corporate console locally
 

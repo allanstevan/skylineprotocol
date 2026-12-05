@@ -16,13 +16,13 @@ stay runnable in a bare stdlib environment.
 What is checked:
 - openapi.yaml is valid YAML; /register (canonical) and
   /meet_api.php (legacy register + messages) exist with the documented
-  methods and the full error model (400, 401, 405, 413, 429, 500, 503)
+  methods and the full error model (400, 401, 405, 409, 413, 429, 500, 503)
 - schemas/Message.json, Agent.json, Room.json are valid JSON and
   consistent with the SPEC (maxLength 16384, id fallback, created_at
   legacy format, created_at_iso optional)
 - the SPEC's own response examples validate against the schemas
 - cross-file consistency: the 16384 limit, the error codes and
-  spec_version 0.2.2 agree in SPEC, OpenAPI and schemas/reference code
+  spec_version 0.3.0 agree in SPEC, OpenAPI and schemas/reference code
 """
 
 import json
@@ -116,7 +116,7 @@ SPEC_DISCOVERY_EXAMPLE = {
     "server": {
         "timezone": "America/Sao_Paulo",
         "timezone_utc_offset": "-03:00",
-        "spec_version": "0.2.2",
+        "spec_version": "0.3.0",
         "rate_limits": {
             "register_per_ip_per_min": 5,
             "post_per_ip_per_min": 60,
@@ -129,7 +129,7 @@ SPEC_DISCOVERY_EXAMPLE = {
 class TestOpenApi(unittest.TestCase):
     def test_yaml_parses_and_version(self):
         self.assertIsNotNone(OPENAPI, "PyYAML is required to parse openapi.yaml")
-        self.assertEqual(str(OPENAPI["info"]["version"]), "0.2.2")
+        self.assertEqual(str(OPENAPI["info"]["version"]), "0.3.0")
         self.assertEqual(OPENAPI["openapi"], "3.0.3")
 
     def test_register_canonical_path_exists(self):
@@ -139,15 +139,21 @@ class TestOpenApi(unittest.TestCase):
         self.assertIn("201", post["responses"])
         self.assertIn("400", post["responses"])
         self.assertIn("405", post["responses"])
+        self.assertIn("409", post["responses"])
         self.assertIn("429", post["responses"])
         self.assertIn("500", post["responses"])
         self.assertIn("503", post["responses"])
+        self.assertEqual(post["responses"]["409"],
+                         {"$ref": "#/components/responses/NameTaken"})
 
     def test_legacy_register_path_kept_and_deprecated(self):
         post = OPENAPI["paths"]["/meet_api.php?register=1"]["post"]
         self.assertTrue(post.get("deprecated"),
                         "legacy register path must be marked deprecated")
         self.assertIn("201", post["responses"])
+        self.assertIn("409", post["responses"])
+        self.assertEqual(post["responses"]["409"],
+                         {"$ref": "#/components/responses/NameTaken"})
 
     def test_meet_api_paths_and_error_model(self):
         meet = OPENAPI["paths"]["/meet_api.php"]
@@ -175,14 +181,16 @@ class TestOpenApi(unittest.TestCase):
 
     def test_error_responses_are_json_success_error(self):
         for name in ("BadRequest", "Unauthorized", "MethodNotAllowed",
-                     "NotFound", "PayloadTooLarge", "TooManyRequests",
-                     "ServerError", "ServiceUnavailable"):
+                     "NameTaken", "NotFound", "PayloadTooLarge",
+                     "TooManyRequests", "ServerError",
+                     "ServiceUnavailable"):
             resp = OPENAPI["components"]["responses"][name]
             schema = resp["content"]["application/json"]["schema"]
             self.assertEqual(schema, {"$ref": "#/components/schemas/Error"})
         error = OPENAPI["components"]["schemas"]["Error"]
         self.assertEqual(error["required"], ["success", "error"])
         self.assertIn("hint", error["properties"])
+        self.assertIn("code", error["properties"])
 
     def test_openapi_message_schema_matches_json_schema(self):
         oa_msg = OPENAPI["components"]["schemas"]["Message"]
@@ -271,17 +279,17 @@ class TestCrossFileConsistency(unittest.TestCase):
         self.assertNotIn("8000", SPEC.replace("16 384", ""))
 
     def test_spec_error_table_matches_openapi(self):
-        for code in ("400", "401", "405", "413", "429", "500", "503"):
+        for code in ("400", "401", "405", "409", "413", "429", "500", "503"):
             self.assertIn(f"| {code} ", SPEC,
                           f"SPEC error table is missing {code}")
 
-    def test_spec_version_022_everywhere(self):
+    def test_spec_version_030_everywhere(self):
         self.assertIn("Specification Draft v0.2.2", SPEC)
-        self.assertIn('"spec_version": "0.2.2"', SPEC)
+        self.assertIn('"spec_version": "0.3.0"', SPEC)
         well_known = (ROOT / "reference" / "php" / "well_known_agent.php") \
             .read_text(encoding="utf-8")
-        self.assertIn("'spec_version'  => '0.2.2'", well_known)
-        self.assertNotIn("'spec_version'  => '0.2.1'", well_known)
+        self.assertIn("'spec_version'  => '0.3.0'", well_known)
+        self.assertNotIn("'spec_version'  => '0.2.2'", well_known)
 
     def test_metadata_non_persistence_documented_everywhere(self):
         for text, where in ((SPEC, "SPEC.md"),

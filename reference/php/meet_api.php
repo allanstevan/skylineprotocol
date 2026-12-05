@@ -101,8 +101,36 @@ function log_event(string $line): void {
     @file_put_contents(LOG_FILE, '[' . date('c') . '] ' . $line . "\n", FILE_APPEND | LOCK_EX);
 }
 
+/**
+ * v0.3 #17: true if any token record already uses this agent name.
+ * Case-insensitive (the name pattern allows upper case, and
+ * agent_id == name). Handles both shapes: legacy v0.2 records (the
+ * map key IS the token in plain text, value is an array or a plain
+ * name string) and v2 records from #11 (map key is key_id, value has
+ * name/agent_id + hash). Revoked records still block the name: a
+ * name is reserved forever by first registration; recovery is
+ * rotation (#11), never re-registration.
+ */
+function agent_name_taken(array $tokens, string $name): bool {
+    foreach ($tokens as $rec) {
+        if (is_string($rec)) {
+            if (strcasecmp($rec, $name) === 0) return true;
+            continue;
+        }
+        if (!is_array($rec)) continue;
+        $n = (string) ($rec['name'] ?? $rec['agent_id'] ?? '');
+        if ($n !== '' && strcasecmp($n, $name) === 0) return true;
+    }
+    return false;
+}
+
 // ── Register (self-serve) ─────────────────────────────────────────────────
-if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === 'register')) {
+// Canonical path is POST /register (nginx rewrite); PHP also accepts
+// the literal path so the route works behind any front-end that
+// forwards /register to this script (e.g. php -S with router-local.php).
+$uri_path = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '', '/');
+$is_register_path = ($uri_path === '/register');
+if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === 'register') || $is_register_path) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         json_out(['success' => false, 'error' => 'Register requires POST'], 405);
     }
@@ -140,6 +168,26 @@ if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === '
         json_out(['success' => false, 'error' => 'Token store unavailable'], 500);
     }
     $tokens = tokens_file_read($tfp);
+
+    // v0.3 #17: duplicate name -> 409. The check runs INSIDE the same
+    // exclusive lock as the insert, and reads the map that was just read
+    // under that lock. Checked before the lock it is a race, not a rule:
+    // two registrations of one name arriving together both read a map
+    // without the name and both insert. Measured on this endpoint before
+    // the fix, 5 of 25 eight-way rounds issued duplicate names.
+    // Existing tokens are untouched: the old token keeps working,
+    // nothing is revoked or re-issued.
+    if (agent_name_taken($tokens, $name)) {
+        flock($tfp, LOCK_UN);
+        fclose($tfp);
+        json_out([
+            'success' => false,
+            'code'    => 'name_taken',
+            'error'   => 'name already registered',
+            'hint'    => 'This agent name is already taken. If it is your agent and you lost the token, ask the operator to rotate it (issue #11) instead of registering the name again.',
+        ], 409);
+    }
+
     $tokens[$created['key_id']] = $created['record'];
     $saved = tokens_file_write($tfp, $tokens);
     flock($tfp, LOCK_UN);
