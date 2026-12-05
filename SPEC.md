@@ -223,7 +223,9 @@ sk_<key_id>_<secret>   e.g. sk_tok_0123456789abcdef_<48 hex chars>
 - The token record holds `hash`, `hash_algo` (`argon2id`, or `bcrypt`
   when the PHP build has no Argon2), `prefix` (first 8 chars of the
   token), `agent_id`, `name`, `service`, `created_at`, `revoked_at`,
-  `expires_at` and `migrated_at`. Discovery never exposes the hash,
+  `expires_at`, `migrated_at` and `legacy_sha256` (lookup index for a
+  migrated legacy token, null for native v2 records — see below).
+  Discovery never exposes the hash,
   the prefix or any revocation state: it is identity metadata, not
   proof that a token is valid.
 
@@ -238,6 +240,19 @@ migrated record. If a migrated record already exists for the same
 agent, the legacy key is only deleted. A revoked legacy token keeps
 its `revoked_at` through migration — migration never resurrects a
 revoked token.
+
+Migration, like register, revoke and rotate, runs under a single
+exclusive lock on `tokens.json` (flock `LOCK_EX` held across re-read,
+mutate and write-back), so concurrent requests cannot lose each
+other's changes: the migration re-reads the file under the lock and
+skips itself if another request already migrated the token. The
+migrated record also stores `legacy_sha256` (SHA-256 of the old token
+value) as a lookup index: verifying an old token finds its record
+with one cheap hash comparison and then runs exactly one Argon2
+check — it never scans migrated records with Argon2. The index alone
+never authenticates. Records migrated before the index existed keep
+working through a bounded compatibility scan (only over records
+without the index) and get the index backfilled on next use.
 
 Operators MUST back up `tokens.json` before deploying v0.3 and warn
 agent owners that migration happens automatically on first use.

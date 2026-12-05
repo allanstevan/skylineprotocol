@@ -102,6 +102,68 @@ $legacy2 = $legacy;
 $legacy2[$legacy_token] = ['name' => 'legacy-agent', 'agent_id' => 'legacy-agent', 'service' => 'agent', 'created_at' => '2026-01-01T00:00:00+00:00'];
 check(token_migrate_legacy($legacy2, $legacy_token) === null && !isset($legacy2[$legacy_token]), 'legacy: duplicate migration drops the old key without duplicating');
 
+// ── legacy lookup index: O(1) candidate, one Argon2 check ────────────
+// (Grok review 2026-12-05: no O(n) Argon2 scan per request.)
+check($migrated !== null && ($migrated['record']['legacy_sha256'] ?? null) === hash('sha256', $legacy_token), 'legacy: migration stores legacy_sha256 index (SHA-256 of old value)');
+check(array_key_exists('legacy_sha256', $created['record']) && $created['record']['legacy_sha256'] === null, 'create: v2 record carries legacy_sha256 null');
+check($v2['needs_index_backfill'] === null, 'legacy: indexed second use does not flag backfill');
+
+// index-only lookup must NOT authenticate: a record whose index matches
+// token X but whose Argon2 hash is of a DIFFERENT secret must fail.
+$decoy = token_create('decoy', 'decoy', 'agent');
+$decoy['record']['migrated_at'] = date('c');
+$decoy['record']['legacy_sha256'] = hash('sha256', $legacy_token);
+$decoy_store = [$decoy['key_id'] => $decoy['record']];
+check(token_verify($decoy_store, $legacy_token)['status'] === 'invalid', 'legacy: index hit with wrong Argon2 hash does NOT authenticate');
+
+// many migrated decoys: the old value still finds the right record via the index
+$many = [];
+for ($i = 0; $i < 10; $i++) {
+    $d = token_create("decoy-$i", "decoy-$i", 'agent');
+    $d['record']['migrated_at'] = date('c');
+    $d['record']['legacy_sha256'] = hash('sha256', 'sk_' . str_repeat('0', 47) . dechex($i));
+    $many[$d['key_id']] = $d['record'];
+}
+$many[$migrated['key_id']] = $migrated['record'];
+$v3 = token_verify($many, $legacy_token);
+check($v3['status'] === 'ok' && $v3['key_id'] === $migrated['key_id'], 'legacy: old value verifies among many migrated records, right key_id');
+
+// pre-fix migrated record (no legacy_sha256) still verifies, and flags backfill
+$h_compat = token_hash_secret($legacy_token);
+$compat_store = ['tok_compat01234567' => [
+    'hash' => $h_compat['hash'], 'hash_algo' => $h_compat['algo'],
+    'prefix' => substr($legacy_token, 0, 8),
+    'agent_id' => 'compat-agent', 'name' => 'compat-agent', 'service' => 'agent',
+    'created_at' => '2026-01-01T00:00:00+00:00', 'revoked_at' => null,
+    'expires_at' => null, 'migrated_at' => '2026-12-05T00:00:00+00:00',
+]];
+$vc = token_verify($compat_store, $legacy_token);
+check($vc['status'] === 'ok' && $vc['needs_index_backfill'] === 'tok_compat01234567', 'legacy: pre-fix migrated record (no index) still verifies and flags index backfill');
+
+// duplicate migration backfills the index on the existing record
+$dup_store = [
+    'tok_dup0123456789' => array_merge($compat_store['tok_compat01234567'], ['agent_id' => 'dup-agent', 'name' => 'dup-agent']),
+    $legacy_token => ['name' => 'dup-agent', 'agent_id' => 'dup-agent', 'service' => 'agent', 'created_at' => '2026-01-01T00:00:00+00:00'],
+];
+check(token_migrate_legacy($dup_store, $legacy_token) === null
+    && !isset($dup_store[$legacy_token])
+    && ($dup_store['tok_dup0123456789']['legacy_sha256'] ?? null) === hash('sha256', $legacy_token),
+    'legacy: duplicate migration backfills legacy_sha256 on the existing record');
+
+// ── tokens-file lock helpers (one exclusive lock, no lost update) ────
+$tmpf = tempnam(sys_get_temp_dir(), 'toktest');
+$fp1 = tokens_file_open((string) $tmpf);
+check($fp1 !== null, 'lock: tokens file opens');
+check($fp1 !== null && flock($fp1, LOCK_EX), 'lock: exclusive lock acquired');
+$fp2 = tokens_file_open((string) $tmpf);
+check($fp2 !== null && flock($fp2, LOCK_EX | LOCK_NB) === false, 'lock: second exclusive lock fails while held (no lost update)');
+check($fp1 !== null && tokens_file_write($fp1, ['tok_x' => ['agent_id' => 'x']]), 'lock: write under lock succeeds');
+check($fp1 !== null && tokens_file_read($fp1) === ['tok_x' => ['agent_id' => 'x']], 'lock: read under lock returns what was written');
+if ($fp1 !== null) { flock($fp1, LOCK_UN); fclose($fp1); }
+check($fp2 !== null && flock($fp2, LOCK_EX | LOCK_NB) === true, 'lock: exclusive lock succeeds after release');
+if ($fp2 !== null) { flock($fp2, LOCK_UN); fclose($fp2); }
+@unlink((string) $tmpf);
+
 // revoked legacy token stays revoked after migration (no resurrection)
 $legacy3 = [$legacy_token => [
     'name' => 'revoked-agent', 'agent_id' => 'revoked-agent', 'service' => 'agent',

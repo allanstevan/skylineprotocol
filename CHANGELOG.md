@@ -25,8 +25,16 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   `openapi.yaml` (0.3.0, `TokenRecord`, `Error.code`, revoke/rotate
   paths) and `reference/php/well_known_agent.php` (`spec_version`
   0.3.0, discovery never leaks hash/prefix/revocation) updated.
-  `tests/php/token_store_test.php` (41 checks, all passing on PHP 8.3
+  `tests/php/token_store_test.php` (54 checks, all passing on PHP 8.3
   with Argon2id) + fixtures under `tests/fixtures/` (fake tokens).
+  Follow-up to the Grok review of 2026-12-05: every tokens.json
+  mutation (register, migration, revoke, rotate) now runs under one
+  exclusive flock held across re-read + mutate + write-back
+  (`tokens_file_*` helpers in `token_store.php`), and a migrated
+  legacy token is found via a `legacy_sha256` lookup index with
+  exactly one Argon2 check per request instead of an O(n) Argon2
+  scan (records migrated before the index keep working and get the
+  index backfilled on next use).
   Deploy note: back up `tokens.json` and warn agent owners before
   deploying — migration runs automatically on first use.
 - Production reference server under `reference/`: `meet_api.php`,

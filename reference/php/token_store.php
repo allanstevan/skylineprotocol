@@ -18,18 +18,36 @@
  * verified once by constant-time comparison and migrated to a v2
  * record whose hash is the Argon2id of the same token value, so the
  * agent keeps using the same token. The plain-text key is then deleted.
- * A migrated record keeps verifying the old token value (scan of
- * migrated records only), so the second use works too.
+ * A migrated record keeps verifying the old token value — but NOT by
+ * scanning migrated records with Argon2 (that is O(n) slow hashes per
+ * request, Grok review 2026-12-05). The migrated record stores
+ * `legacy_sha256` (SHA-256 of the old token value) as a lookup index:
+ * verification finds the candidate with one cheap hash comparison and
+ * then runs exactly ONE Argon2 check. The index alone never
+ * authenticates — a record whose index matches but whose Argon2 hash
+ * does not is rejected. Records migrated before the index existed have
+ * no `legacy_sha256`; they still verify through a bounded
+ * compatibility scan (only over records without the index) and the
+ * caller backfills the index on next use, so that path extinguishes
+ * itself (see `needs_index_backfill` in token_verify()).
  *
  * Rotation revokes the old token IMMEDIATELY, with no grace period
  * (decision by the operator, Allan, 2026-12-04). Anyone needing a
  * zero-downtime rotation issues the new token, distributes it, and
  * only then revokes the old one, in two steps.
  *
- * All functions here are pure: they take the token map as a parameter
- * and never touch the filesystem or fixed paths, so they are testable
- * against fixtures (see tests/php/token_store_test.php). Persistence
- * (atomic write) stays with the caller, meet_api.php.
+ * Token logic here is pure: it takes the token map as a parameter and
+ * never touches fixed paths, so it is testable against fixtures (see
+ * tests/php/token_store_test.php). The exception is the small set of
+ * tokens-file helpers at the end (tokens_file_open/read/write): they
+ * exist so that every mutation of tokens.json — register, migration,
+ * revoke, rotate — runs under ONE exclusive flock (LOCK_EX) held
+ * across re-read + mutate + write-back. The old load-mutate-save
+ * sequence held no lock across the three steps, so two concurrent
+ * requests could load the same file and the last rename silently
+ * dropped the other's change (Grok review 2026-12-05). Persistence
+ * stays with the caller, meet_api.php; these helpers only give it a
+ * locked handle to work with.
  *
  * If the PHP build has no Argon2, password_hash() falls back to
  * PASSWORD_DEFAULT (bcrypt) and `hash_algo` records that — Argon2 is
@@ -92,6 +110,9 @@ function token_create(string $name, string $agent_id, string $service, ?string $
         'revoked_at' => null,
         'expires_at' => $expires_at,
         'migrated_at' => null,
+        // Lookup index for a migrated legacy token; null for native v2.
+        // Set by token_migrate_legacy(). See the file header.
+        'legacy_sha256' => null,
     ];
     return ['token' => $token, 'key_id' => $key_id, 'record' => $record];
 }
@@ -121,13 +142,19 @@ function token_verify_record(array $record, ?string $key_id, array $base): array
 /**
  * Verify a token against the store.
  * Returns ['status' => ok|invalid|revoked|expired, 'record', 'key_id',
- *          'needs_migration' => bool, 'legacy_token' => ?string].
+ *          'needs_migration' => bool, 'legacy_token' => ?string,
+ *          'needs_index_backfill' => ?string (key_id)].
  * 'needs_migration' is set when an unmigrated legacy token verified —
  * the caller should persist token_migrate_legacy() for it.
+ * 'needs_index_backfill' is set (to the migrated record's key_id) when
+ * the token verified through the pre-index compatibility scan — the
+ * caller should persist legacy_sha256 for that record so the next use
+ * takes the fast index path.
  */
 function token_verify(array $tokens, string $token): array {
     $base = ['status' => 'invalid', 'record' => null, 'key_id' => null,
-             'needs_migration' => false, 'legacy_token' => null];
+             'needs_migration' => false, 'legacy_token' => null,
+             'needs_index_backfill' => null];
     if ($token === '') {
         return $base;
     }
@@ -162,16 +189,47 @@ function token_verify(array $tokens, string $token): array {
             }
             return $r;
         }
-        // Already migrated: the old value verifies against the hash of
-        // the migrated record (scan of migrated records only).
+        // Already migrated: the old value has no key_id, so find its
+        // record WITHOUT running Argon2 per record. The migrated record
+        // carries legacy_sha256 = SHA-256 of the old token value — a
+        // fast, non-reversible lookup index (the token has 192 bits of
+        // entropy, so the SHA-256 is not a shortcut to the token). The
+        // index only finds the candidate; authentication still needs
+        // exactly one password_verify() against the stored Argon2id
+        // hash. An index hit whose Argon2 check fails is invalid —
+        // the index alone never authenticates, so there is no fallback
+        // scan past it.
+        $lookup = hash('sha256', $token);
+        $compat = []; // pre-index migrated records (no legacy_sha256)
         foreach ($tokens as $kid => $rec) {
             if (!is_array($rec) || empty($rec['migrated_at']) || !isset($rec['hash'])) {
                 continue;
             }
+            if (!empty($rec['legacy_sha256'])) {
+                if (hash_equals((string) $rec['legacy_sha256'], $lookup)) {
+                    if (!password_verify($token, (string) $rec['hash'])) {
+                        return $base;
+                    }
+                    return token_verify_record($rec, (string) $kid, $base);
+                }
+                continue;
+            }
+            $compat[] = $kid;
+        }
+        // Compatibility fallback: records migrated before the index
+        // existed. Bounded to those records only, and self-extinguishing
+        // — the caller backfills the index (needs_index_backfill) so
+        // the next use of the same token takes the fast path above.
+        foreach ($compat as $kid) {
+            $rec = $tokens[$kid];
             if (!password_verify($token, (string) $rec['hash'])) {
                 continue;
             }
-            return token_verify_record($rec, (string) $kid, $base);
+            $r = token_verify_record($rec, (string) $kid, $base);
+            if ($r['status'] === 'ok') {
+                $r['needs_index_backfill'] = (string) $kid;
+            }
+            return $r;
         }
         return $base;
     }
@@ -206,6 +264,11 @@ function token_migrate_legacy(array &$tokens, string $legacy_token): ?array {
         }
         if ((string) ($rec['agent_id'] ?? '') === $agent_id) {
             unset($tokens[$legacy_token]);
+            // Self-healing: the existing record was migrated before the
+            // lookup index existed — backfill it so later uses are O(1).
+            if (empty($rec['legacy_sha256'])) {
+                $tokens[$kid]['legacy_sha256'] = hash('sha256', $legacy_token);
+            }
             return null;
         }
     }
@@ -222,6 +285,8 @@ function token_migrate_legacy(array &$tokens, string $legacy_token): ?array {
         'revoked_at' => $old['revoked_at'] ?? null,
         'expires_at' => $old['expires_at'] ?? null,
         'migrated_at' => date('c'),
+        // Fast lookup index for this old value (see file header).
+        'legacy_sha256' => hash('sha256', $legacy_token),
     ];
     $tokens[$key_id] = $record;
     unset($tokens[$legacy_token]);
@@ -317,4 +382,54 @@ function token_rate_bucket(?array $record, ?string $key_id = null, ?string $toke
         return substr($token, 0, 8);
     }
     return null;
+}
+
+// ── Tokens-file persistence under ONE exclusive lock ────────────────
+// (Grok review 2026-12-05, issue #11 follow-up.)
+//
+// The POST path already held flock(LOCK_EX) on meet_data.json across
+// its read-modify-write, but every tokens.json mutation — register,
+// legacy migration, revoke, rotate — did load (shared lock, released)
+// + mutate in memory + save (tmp file + rename) with NO lock held
+// across the sequence. With several agents polling, two requests could
+// load the same tokens.json, mutate different entries, and the last
+// rename silently dropped the other's change. All token mutations in
+// meet_api.php must go through these helpers:
+//
+//   $fp = tokens_file_open(TOKENS_FILE);          // null on failure
+//   flock($fp, LOCK_EX);                          // blocks until free
+//   $tokens = tokens_file_read($fp);              // fresh, under lock
+//   ... mutate $tokens ...
+//   tokens_file_write($fp, $tokens);              // in place, under lock
+//   flock($fp, LOCK_UN); fclose($fp);
+//
+// Readers that do not mutate keep using load_json_locked() (shared
+// lock) in meet_api.php — a shared read blocks while an exclusive
+// mutation is in flight, so it never sees a half-written file.
+
+/** Open the tokens file for locked read-modify-write ('c+' creates it). Null on failure. */
+function tokens_file_open(string $path) {
+    $fp = @fopen($path, 'c+');
+    return $fp === false ? null : $fp;
+}
+
+/** Read the whole tokens map from an already-open handle. Caller must hold a lock. */
+function tokens_file_read($fp): array {
+    rewind($fp);
+    $raw = stream_get_contents($fp);
+    $data = $raw ? json_decode($raw, true) : [];
+    return is_array($data) ? $data : [];
+}
+
+/** Write the whole tokens map back, in place, under the caller's lock. */
+function tokens_file_write($fp, array $data): bool {
+    $payload = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($payload === false) {
+        return false;
+    }
+    ftruncate($fp, 0);
+    rewind($fp);
+    $n = fwrite($fp, $payload);
+    fflush($fp);
+    return $n !== false;
 }
