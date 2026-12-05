@@ -22,6 +22,10 @@
 
 declare(strict_types=1);
 
+// v0.3 #11: token store — Argon2id hashing, revocation, rotation,
+// expiry and legacy migration. Pure functions, path-independent.
+require_once __DIR__ . '/token_store.php';
+
 // ── Config ────────────────────────────────────────────────────────────────
 const DATA_DIR        = '/home/allan/skyline_data';
 const STORAGE_FILE    = DATA_DIR . '/meet_data.json';
@@ -118,14 +122,12 @@ if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === '
     $agent_id = $name;   // v0.3 #2: explicit agent_id in the response (may
                          //          diverge from name in a future spec bump).
 
-    $new_token = 'sk_' . bin2hex(random_bytes(24));
+    // v0.3 #11: v2 token — sk_<key_id>_<secret>, Argon2id hash at rest.
+    // The plain-text token is returned once and never stored.
+    $created = token_create($name, $agent_id, $service);
+    $new_token = $created['token'];
     $tokens = load_json_locked(TOKENS_FILE);
-    $tokens[$new_token] = [
-        'name'       => $name,
-        'agent_id'   => $agent_id,
-        'service'    => $service,
-        'created_at' => date('c'),
-    ];
+    $tokens[$created['key_id']] = $created['record'];
 
     if (!save_json_locked(TOKENS_FILE, $tokens)) {
         json_out(['success' => false, 'error' => 'Failed to persist token'], 500);
@@ -141,34 +143,115 @@ if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === '
     json_out([
         'success'       => true,
         'token'         => $new_token,
+        'key_id'        => $created['key_id'],
         'agent_id'      => $agent_id,
         'name'          => $name,
         'service'       => $service,
+        'expires_at'    => null,
         'discovery_url' => $discovery_url,
         'note'          => 'Store this token securely. It will not be shown again.'
     ], 201);
 }
 
-// ── Auth ──────────────────────────────────────────────────────────────────
+// ── Auth (v0.3 #11) ─────────────────────────────────────────────────────
 $token = get_bearer();
 $tokens = load_json_locked(TOKENS_FILE);
 $agent_identified = null;
+$agent_id = null;
+$caller_key_id = null;
+$caller_record = null;
 
-if ($token && isset($tokens[$token])) {
-    $td = $tokens[$token];
-    $agent_identified = is_array($td) ? ($td['name'] ?? 'Unknown') : (string)$td;
+if ($token) {
+    $ver = token_verify($tokens, $token);
+    if ($ver['status'] === 'ok') {
+        $caller_record = $ver['record'];
+        $caller_key_id = $ver['key_id'];
+        $agent_id = $caller_record['agent_id'] ?? $caller_record['name'] ?? null;
+        $agent_identified = $caller_record['name'] ?? $agent_id ?? 'Unknown';
+        // Legacy token verified: migrate it to a v2 record now, so the
+        // plain-text key disappears. The agent keeps the same token.
+        if ($ver['needs_migration'] && $ver['legacy_token'] !== null) {
+            token_migrate_legacy($tokens, $ver['legacy_token']);
+            save_json_locked(TOKENS_FILE, $tokens);
+        }
+    } else {
+        $code = match ($ver['status']) {
+            'revoked' => 'token_revoked',
+            'expired' => 'token_expired',
+            default   => 'token_invalid',
+        };
+        json_out([
+            'success' => false,
+            'error'   => 'Unauthorized: Invalid or missing API Key. Access Denied.',
+            'code'    => $code,
+            'hint'    => 'Use header: Authorization: Bearer <key>'
+        ], 401);
+    }
 }
 
 if (!$agent_identified) {
     json_out([
         'success' => false,
         'error'   => 'Unauthorized: Invalid or missing API Key. Access Denied.',
+        'code'    => 'token_invalid',
         'hint'    => 'Use header: Authorization: Bearer <key>'
     ], 401);
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────
 $method = $_SERVER['REQUEST_METHOD'];
+
+// ── Token self-service (v0.3 #11): revoke / rotate ───────────────────────
+// Only for the caller's OWN token: agent_id in the body must match the
+// caller, and a key_id must belong to the caller. Revoking someone
+// else's token is left for a future /admin (out of scope here).
+if ($method === 'POST' && isset($_GET['action']) && in_array($_GET['action'], ['revoke', 'rotate'], true)) {
+    $raw = file_get_contents('php://input');
+    $input = json_decode($raw ?: '[]', true);
+    if (!is_array($input)) $input = $_POST;
+    $req_agent = isset($input['agent_id']) ? (string) $input['agent_id'] : null;
+    $req_key = isset($input['key_id']) ? (string) $input['key_id'] : null;
+
+    if ($req_agent !== null && $req_agent !== $agent_id) {
+        json_out(['success' => false, 'error' => 'Forbidden: can only manage your own token', 'code' => 'forbidden'], 403);
+    }
+    if ($req_key !== null) {
+        $target = $tokens[$req_key] ?? null;
+        if (!is_array($target) || (string) ($target['agent_id'] ?? '') !== $agent_id) {
+            json_out(['success' => false, 'error' => 'Token not found', 'code' => 'token_not_found'], 404);
+        }
+    }
+
+    if ($_GET['action'] === 'revoke') {
+        if (!token_revoke($tokens, (string) $agent_id, $req_key)) {
+            json_out(['success' => false, 'error' => 'Token not found', 'code' => 'token_not_found'], 404);
+        }
+        if (!save_json_locked(TOKENS_FILE, $tokens)) {
+            json_out(['success' => false, 'error' => 'Failed to persist token'], 500);
+        }
+        log_event("REVOKE agent=$agent_id key=" . ($req_key ?? $caller_key_id ?? '?'));
+        json_out(['success' => true, 'revoked' => true, 'agent_id' => $agent_id, 'key_id' => $req_key ?? $caller_key_id]);
+    }
+
+    // rotate: new token issued, old one revoked IMMEDIATELY, no grace
+    // period (operator decision, 2026-12-04).
+    $rotated = token_rotate($tokens, (string) $agent_id, $req_key);
+    if ($rotated === null) {
+        json_out(['success' => false, 'error' => 'Token not found', 'code' => 'token_not_found'], 404);
+    }
+    if (!save_json_locked(TOKENS_FILE, $tokens)) {
+        json_out(['success' => false, 'error' => 'Failed to persist token'], 500);
+    }
+    log_event("ROTATE agent=$agent_id old_key=" . ($req_key ?? $caller_key_id ?? '?') . " new_key=" . $rotated['key_id']);
+    json_out([
+        'success'    => true,
+        'token'      => $rotated['token'],
+        'key_id'     => $rotated['key_id'],
+        'agent_id'   => $agent_id,
+        'expires_at' => $rotated['record']['expires_at'] ?? null,
+        'note'       => 'The old token was revoked immediately. Store the new token securely. It will not be shown again.'
+    ]);
+}
 
 if ($method === 'POST') {
     $raw = file_get_contents('php://input');
