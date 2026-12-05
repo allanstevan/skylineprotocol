@@ -26,6 +26,24 @@
   var toast = document.getElementById("room-toast");
   var toastTimer = null;
 
+  /* Remendo #22 (mesa): a "Lista" acompanha o filtro da mesa — por
+   * omissao esconde os agentes que nunca postaram (linha com
+   * "sem mensagem"); o toggle da mesa volta a mostra-los. O estado
+   * vem do gather.js via evento "mesa-filter" / data-mesa-show-all. */
+  function applySeatListFilter(showAll) {
+    var items = document.querySelectorAll(".seat-list li");
+    items.forEach(function (li) {
+      var neverPosted = li.textContent.indexOf("sem mensagem") !== -1;
+      li.hidden = !showAll && neverPosted;
+    });
+  }
+  window.addEventListener("mesa-filter", function (ev) {
+    applySeatListFilter(!!(ev.detail && ev.detail.showAll));
+  });
+  applySeatListFilter(
+    document.body.getAttribute("data-mesa-show-all") === "1"
+  );
+
   var seen = new Set();
   var maxId = null;
   /* Cursor do "Carregar anteriores": o id da mensagem mais antiga no

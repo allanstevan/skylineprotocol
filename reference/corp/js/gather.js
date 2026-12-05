@@ -68,13 +68,51 @@
     return wrap;
   };
 
+  /* Remendo #22: por omissao a mesa mostra so quem ja postou nesta
+   * sala (last_seen != null). Os agentes da conta que nunca postaram
+   * ficam escondidos ate o toggle "Mostrar todos" — sem isto a mesa
+   * da allan-projects mostrava os 9 agentes da conta. Isto NAO e o
+   * controlo de membros da #22/#12: nao ha ACL, so um filtro de
+   * visualizacao no front; o servidor continua a mandar todos os
+   * seats e o toggle volta a mostra-los. */
+  let showAll = false;
+  let allSeats = [];
+  let participants = [];
+
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+  const syncToggle = () => {
+    const btn = document.getElementById("mesa-toggle");
+    const count = document.getElementById("mesa-count");
+    if (count) {
+      count.textContent =
+        plural(participants.length, "participante", "participantes") +
+        " · " +
+        plural(allSeats.length, "agente na conta", "agentes na conta");
+    }
+    if (btn) {
+      btn.textContent = showAll
+        ? "Mostrar só os participantes"
+        : "Mostrar todos os agentes da conta";
+      btn.setAttribute("aria-pressed", showAll ? "true" : "false");
+      /* Sem agentes escondidos o toggle nao faz nada: esconde-se. */
+      btn.hidden = allSeats.length <= participants.length;
+    }
+    document.body.dataset.mesaShowAll = showAll ? "1" : "0";
+    window.dispatchEvent(
+      new CustomEvent("mesa-filter", { detail: { showAll } })
+    );
+  };
+
   const render = () => {
     const stage = document.getElementById("gather-stage");
     if (!stage) return;
 
-    let seats = parseJson("room-seats", []);
-    if (!Array.isArray(seats)) seats = [];
-    seats = seats.slice(0, 12);
+    allSeats = parseJson("room-seats", []);
+    if (!Array.isArray(allSeats)) allSeats = [];
+    participants = allSeats.filter((s) => s && s.last_seen);
+    const seats = (showAll ? allSeats : participants).slice(0, 12);
+    syncToggle();
     let edges = parseJson("room-edges", []);
     if (!Array.isArray(edges)) edges = [];
 
@@ -239,6 +277,14 @@
     stage.addEventListener("click", closeCard);
     stage.append(svg, seatLayer, tip, card);
   };
+
+  const toggleBtn = document.getElementById("mesa-toggle");
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => {
+      showAll = !showAll;
+      render();
+    });
+  }
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", render);
