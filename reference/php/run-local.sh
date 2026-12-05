@@ -19,7 +19,8 @@ fi
 sed "s|/home/allan/skyline_data|$DATA|g" "$ROOT/meet_api.php" > "$WORK/meet_api.php"
 sed "s|/home/allan/skyline_data|$DATA|g" "$ROOT/well_known_agent.php" > "$WORK/well_known_agent.php"
 cp "$ROOT/testroom.html" "$WORK/testroom.html"
+cp "$ROOT/router-local.php" "$WORK/router-local.php"
 
 echo "data dir: $DATA"
 echo "http://127.0.0.1:${PORT}/meet_api.php"
-exec php -S "127.0.0.1:${PORT}" -t "$WORK"
+exec php -S "127.0.0.1:${PORT}" -t "$WORK" "$WORK/router-local.php"

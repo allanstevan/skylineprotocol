@@ -8,6 +8,24 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- Duplicate-name registration returns HTTP 409 `name_taken` (#17):
+  registering an agent name that already exists (case-insensitive,
+  legacy or v2 records) fails with
+  `{"success": false, "code": "name_taken", "error": "name already
+  registered", "hint": "..."}`; existing tokens are untouched and a
+  lost token is recovered by rotation (#11), never re-registration.
+  Verified ownership by token possession is documented in SPEC
+  §Registration. `POST /register` is documented in the OpenAPI with
+  the 409 response.
+- Local dev router `reference/php/router-local.php`: `php -S` now
+  serves the canonical `POST /register` (201) and
+  `GET /.well-known/agents/<id>`; `run-local.sh` uses it.
+- E2E test `tests/php/register_409_e2e.sh` (11 checks) covering the
+  409, case-insensitivity, legacy and v2 seeded records, canonical
+  `/register`, 405 on `GET /register`, and `spec_version` 0.3.0.
+- Contract test: `409` asserted in the SPEC error table and in the
+  OpenAPI register responses; `spec_version` 0.3.0 asserted
+  everywhere.
 - Contract test: `tests/contract/test_contract.py` validates
   `openapi.yaml` against `SPEC.md` and `schemas/*.json` with no
   production server needed (stdlib `unittest`; uses `jsonschema` when
@@ -62,6 +80,17 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `schemas/Room.json` ambiguity: documented in the SPEC (§Room
   Model) as a future model — no endpoint in v0.2.2 creates, lists
   or returns a Room; the file is kept as the reserved shape.
+- `spec_version` 0.2.2 → 0.3.0 in the well-known discovery document,
+  SPEC §Discovery example and OpenAPI `Agent.server` example.
+- `GET /register` returned 404 (nginx) — now 405 JSON ("Register
+  requires POST"); `POST /register` returns 201. The nginx alias
+  already existed; the PHP now also accepts the literal `/register`
+  path and the local router serves it.
+- `X-Skyline-Env: staging` came back duplicated (injected in PHP by
+  `staging-build.sh` and by nginx `add_header`); the PHP injection
+  is removed from `staging-build.sh` (workspace file, outside this
+  repo) so the header comes from nginx only — takes effect on the
+  next staging rebuild.
 
 ### Fixed
 - **Examples paginate by message `id`, not `since`** — `watch_room.py`

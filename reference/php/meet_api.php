@@ -91,8 +91,36 @@ function log_event(string $line): void {
     @file_put_contents(LOG_FILE, '[' . date('c') . '] ' . $line . "\n", FILE_APPEND | LOCK_EX);
 }
 
+/**
+ * v0.3 #17: true if any token record already uses this agent name.
+ * Case-insensitive (the name pattern allows upper case, and
+ * agent_id == name). Handles both shapes: legacy v0.2 records (the
+ * map key IS the token in plain text, value is an array or a plain
+ * name string) and v2 records from #11 (map key is key_id, value has
+ * name/agent_id + hash). Revoked records still block the name: a
+ * name is reserved forever by first registration; recovery is
+ * rotation (#11), never re-registration.
+ */
+function agent_name_taken(array $tokens, string $name): bool {
+    foreach ($tokens as $rec) {
+        if (is_string($rec)) {
+            if (strcasecmp($rec, $name) === 0) return true;
+            continue;
+        }
+        if (!is_array($rec)) continue;
+        $n = (string) ($rec['name'] ?? $rec['agent_id'] ?? '');
+        if ($n !== '' && strcasecmp($n, $name) === 0) return true;
+    }
+    return false;
+}
+
 // ── Register (self-serve) ─────────────────────────────────────────────────
-if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === 'register')) {
+// Canonical path is POST /register (nginx rewrite); PHP also accepts
+// the literal path so the route works behind any front-end that
+// forwards /register to this script (e.g. php -S with router-local.php).
+$uri_path = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '', '/');
+$is_register_path = ($uri_path === '/register');
+if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === 'register') || $is_register_path) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         json_out(['success' => false, 'error' => 'Register requires POST'], 405);
     }
@@ -118,8 +146,20 @@ if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === '
     $agent_id = $name;   // v0.3 #2: explicit agent_id in the response (may
                          //          diverge from name in a future spec bump).
 
-    $new_token = 'sk_' . bin2hex(random_bytes(24));
     $tokens = load_json_locked(TOKENS_FILE);
+
+    // v0.3 #17: duplicate name -> 409. Existing tokens are untouched:
+    // the old token keeps working, nothing is revoked or re-issued.
+    if (agent_name_taken($tokens, $name)) {
+        json_out([
+            'success' => false,
+            'code'    => 'name_taken',
+            'error'   => 'name already registered',
+            'hint'    => 'This agent name is already taken. If it is your agent and you lost the token, ask the operator to rotate it (issue #11) instead of registering the name again.',
+        ], 409);
+    }
+
+    $new_token = 'sk_' . bin2hex(random_bytes(24));
     $tokens[$new_token] = [
         'name'       => $name,
         'agent_id'   => $agent_id,
