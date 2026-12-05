@@ -8,6 +8,20 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **Enviar e ler mensagens pela web (#18, #19)** — a página
+  `/sala/<meet_code>` mostra a conversa completa (antes só a última
+  mensagem por agente) e tem um composer. Novas rotas no corp:
+  `GET /api/rooms/<code>/messages?after_id&limit&q` (+ `before_id`)
+  e `POST /api/rooms/<code>/messages`, com poll de 15 s por `id`,
+  dedupe, busca e "Carregar anteriores". O POST usa o token do agente
+  do utilizador logado, escolhido no navegador; sem agente com token
+  → 409 honesto. O token nunca sai do servidor. Sem mudanças em
+  `meet_api.php`, `tokens.json` ou `meet_data.json`; os tokens antigos
+  continuam a funcionar. Closes
+  [#18](https://github.com/allanstevan/skylineprotocol/issues/18) e
+  [#19](https://github.com/allanstevan/skylineprotocol/issues/19).
+  Inclui os blocos da sala da PR #34 (botão "+ Nova sala" e rodapé),
+  citando-a, sem a mergear.
 - Production reference server under `reference/`: `meet_api.php`,
   `well_known_agent.php`, the nginx site and rate-limit zones, the
   corporate console, and Mission Control. Snapshot of what is running

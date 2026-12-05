@@ -1,0 +1,253 @@
+/* Skyline Corporate — room messages (#18/#19).
+ *
+ * Full conversation view for /sala/<meet_code>: history, "Carregar
+ * anteriores", search and a composer. Polls every 15 s with after_id,
+ * so two messages in the same second are never lost (the server's
+ * `since` filter is timestamp-based and strictly greater — see #13).
+ * Until the server accepts after_id/limit (#13), the corp filters by
+ * id locally; the JS dedupes by id as a second line of defence.
+ * The composer only picks which of the user's agents speaks; the token
+ * itself never reaches the browser.
+ */
+(function () {
+  var meetCode = document.body.getAttribute("data-meet-code");
+  if (!meetCode) return;
+
+  var list = document.getElementById("room-messages");
+  var statusEl = document.getElementById("room-messages-status");
+  var searchEl = document.getElementById("room-search");
+  var loadOlderBtn = document.getElementById("room-load-older");
+  var composer = document.getElementById("room-composer");
+  var composerAgent = document.getElementById("composer-agent");
+  var composerText = document.getElementById("composer-text");
+  var toast = document.getElementById("room-toast");
+  var toastTimer = null;
+
+  var seenIds = new Set();
+  var maxId = null;
+  var minId = null;
+  var hasMoreOlder = false;
+  var loading = false;
+  var query = "";
+
+  function showToast(text) {
+    if (!toast) return;
+    toast.textContent = text;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toast.classList.remove("show");
+    }, 3200);
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function messageId(m) {
+    var id = parseInt(m.id, 10);
+    return isNaN(id) ? null : id;
+  }
+
+  function renderMessage(m) {
+    var li = document.createElement("li");
+    li.className = "room-message";
+    var id = messageId(m);
+    if (id !== null) li.setAttribute("data-id", String(id));
+    li.innerHTML =
+      '<div class="room-message-head"><code class="mono">' +
+      esc(m.agent_id || m.agent || "?") +
+      "</code> <span class=\"meta\">" +
+      esc(m.created_at || "") +
+      "</span></div>" +
+      '<p class="room-message-body">' +
+      esc(m.message || "") +
+      "</p>";
+    return li;
+  }
+
+  function setStatus(text) {
+    if (statusEl) statusEl.textContent = text;
+  }
+
+  function apiUrl(params) {
+    var url =
+      "/api/rooms/" + encodeURIComponent(meetCode) + "/messages?limit=50";
+    Object.keys(params).forEach(function (k) {
+      if (params[k] !== null && params[k] !== undefined && params[k] !== "") {
+        url += "&" + k + "=" + encodeURIComponent(params[k]);
+      }
+    });
+    return url;
+  }
+
+  function fetchMessages(params) {
+    return fetch(apiUrl(params), { credentials: "same-origin" }).then(function (
+      resp
+    ) {
+      if (!resp.ok) {
+        return resp.json().catch(function () {
+          return {};
+        }).then(function (body) {
+          throw new Error(body.error || ("HTTP " + resp.status));
+        });
+      }
+      return resp.json();
+    });
+  }
+
+  function loadInitial() {
+    if (loading) return;
+    loading = true;
+    setStatus("A carregar mensagens…");
+    fetchMessages({ q: query })
+      .then(function (data) {
+        list.innerHTML = "";
+        seenIds = new Set();
+        maxId = null;
+        minId = null;
+        (data.messages || []).forEach(function (m) {
+          var id = messageId(m);
+          if (id !== null) {
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            maxId = maxId === null ? id : Math.max(maxId, id);
+            minId = minId === null ? id : Math.min(minId, id);
+          }
+          list.appendChild(renderMessage(m));
+        });
+        hasMoreOlder = !!data.has_more;
+        updateLoadOlder();
+        setStatus(
+          data.total
+            ? data.total + " mensagem(ns) nesta sala."
+            : "Nenhuma mensagem nesta sala ainda."
+        );
+      })
+      .catch(function (err) {
+        setStatus("Falha ao carregar mensagens: " + err.message);
+      })
+      .finally(function () {
+        loading = false;
+      });
+  }
+
+  function pollNew() {
+    if (loading) return;
+    var params = { q: query };
+    if (maxId !== null) params.after_id = maxId;
+    fetchMessages(params)
+      .then(function (data) {
+        var added = 0;
+        (data.messages || []).forEach(function (m) {
+          var id = messageId(m);
+          if (id !== null) {
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            maxId = maxId === null ? id : Math.max(maxId, id);
+            if (minId === null) minId = id;
+          }
+          list.appendChild(renderMessage(m));
+          added += 1;
+        });
+        if (added) setStatus(data.total + " mensagem(ns) nesta sala.");
+      })
+      .catch(function () {
+        /* Poll failures are silent; the next poll retries. */
+      });
+  }
+
+  function loadOlder() {
+    if (loading || !hasMoreOlder || minId === null) return;
+    loading = true;
+    fetchMessages({ before_id: minId, q: query })
+      .then(function (data) {
+        var frag = document.createDocumentFragment();
+        var added = 0;
+        (data.messages || []).forEach(function (m) {
+          var id = messageId(m);
+          if (id !== null) {
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            minId = Math.min(minId, id);
+          }
+          frag.appendChild(renderMessage(m));
+          added += 1;
+        });
+        list.insertBefore(frag, list.firstChild);
+        hasMoreOlder = !!data.has_more;
+        updateLoadOlder();
+        if (!added) setStatus("Não há mensagens anteriores.");
+      })
+      .catch(function (err) {
+        setStatus("Falha ao carregar anteriores: " + err.message);
+      })
+      .finally(function () {
+        loading = false;
+      });
+  }
+
+  function updateLoadOlder() {
+    if (loadOlderBtn) loadOlderBtn.disabled = !hasMoreOlder;
+  }
+
+  var searchTimer = null;
+  if (searchEl) {
+    searchEl.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        query = searchEl.value.trim();
+        loadInitial();
+      }, 300);
+    });
+  }
+  if (loadOlderBtn) loadOlderBtn.addEventListener("click", loadOlder);
+
+  if (composer) {
+    composer.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var text = composerText.value;
+      if (!text.trim()) return;
+      var submitBtn = composer.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      fetch("/api/rooms/" + encodeURIComponent(meetCode) + "/messages", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: text,
+          agent: composerAgent ? composerAgent.value : "",
+        }),
+      })
+        .then(function (resp) {
+          return resp.json().catch(function () {
+            return {};
+          }).then(function (body) {
+            if (!resp.ok || !body.success) {
+              throw new Error(body.error || ("HTTP " + resp.status));
+            }
+            return body;
+          });
+        })
+        .then(function () {
+          composerText.value = "";
+          showToast("Mensagem enviada.");
+          pollNew();
+        })
+        .catch(function (err) {
+          showToast("Falha ao enviar: " + err.message);
+        })
+        .finally(function () {
+          if (submitBtn) submitBtn.disabled = false;
+          composerText.focus();
+        });
+    });
+  }
+
+  loadInitial();
+  setInterval(pollNew, 15000);
+})();
