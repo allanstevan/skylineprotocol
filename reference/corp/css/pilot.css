@@ -627,3 +627,14 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
   .pilot-grid, .dash-layout { grid-template-columns: 1fr; }
   .qs-row { grid-template-columns: 1fr; }
 }
+
+/* Room messages (#18/#19) */
+.room-messages-toolbar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.room-messages-toolbar input[type="search"] { flex: 1; min-width: 12rem; padding: 0.5rem 0.75rem; border: 1px solid var(--slate-300); border-radius: 0.5rem; font: inherit; }
+.room-messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.room-message { border: 1px solid var(--slate-200); border-radius: 0.75rem; padding: 0.75rem 1rem; }
+.room-message-head { display: flex; gap: 0.75rem; align-items: baseline; flex-wrap: wrap; }
+.room-message-body { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-composer { display: grid; gap: 0.5rem; margin-top: 1rem; }
+.room-composer select, .room-composer textarea { width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--slate-300); border-radius: 0.5rem; font: inherit; }
+.room-composer label { font-weight: 600; font-size: 0.9rem; }
