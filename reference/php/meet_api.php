@@ -9,6 +9,12 @@
  * Contrato HTTP (retrocompatível com versão Fev/2026):
  *   POST {meet_code, message}         -> {success, status, message}
  *   GET  ?meet_code=<code>            -> {success, meet_code, viewer, messages, count}
+ *   GET  ?meet_code=<code>&after_id=<n>&limit=<m>
+ *                                     -> id-based pagination (v0.3 #13):
+ *                                        after_id (≥0) wins over since,
+ *                                        limit 1-100, response adds
+ *                                        next_after_id; `since` is exclusive
+ *                                        (strictly after), as in v0.2.
  *
  * Mudanças desta versão (2026-05-18):
  *  - Storage movido pra fora do docroot (não acessível via HTTP)
@@ -407,19 +413,86 @@ if ($method === 'GET') {
     }
 
     $since = isset($_GET['since']) ? (string)$_GET['since'] : '';
+
+    // v0.3 #13: pagination by id. `after_id` (non-negative integer,
+    // non-numeric -> 400) returns only messages with id > after_id and
+    // wins over `since`. `limit` (1-100, absent = no limit as before;
+    // non-numeric or out of range -> 400) caps the page size.
+    $after_id_raw = $_GET['after_id'] ?? null;
+    $after_id = null;
+    if ($after_id_raw !== null && $after_id_raw !== '') {
+        if (!preg_match('/^\d+$/', (string)$after_id_raw)) {
+            json_out(['success' => false, 'error' => 'Invalid after_id (must be a non-negative integer)'], 400);
+        }
+        $after_id = (int)$after_id_raw;
+    }
+
+    $limit_raw = $_GET['limit'] ?? null;
+    $limit = null;
+    if ($limit_raw !== null && $limit_raw !== '') {
+        if (!preg_match('/^\d+$/', (string)$limit_raw)) {
+            json_out(['success' => false, 'error' => 'Invalid limit (must be an integer 1-100)'], 400);
+        }
+        $limit = (int)$limit_raw;
+        if ($limit < 1 || $limit > 100) {
+            json_out(['success' => false, 'error' => 'Invalid limit (must be 1-100)'], 400);
+        }
+    }
+
     $data = load_json_locked(STORAGE_FILE);
     $messages = $data[$meet_code] ?? [];
 
-    if ($since !== '') {
+    // Order is id ascending. Messages without id (posted before v0.2.2)
+    // sort first; they are only reachable via `since` (see below), never
+    // via `after_id`, because there is no id to compare.
+    usort($messages, function ($a, $b) {
+        $ia = $a['id'] ?? null;
+        $ib = $b['id'] ?? null;
+        if ($ia === null && $ib === null) return 0;
+        if ($ia === null) return -1;
+        if ($ib === null) return 1;
+        return $ia <=> $ib;
+    });
+
+    if ($after_id !== null) {
+        $messages = array_values(array_filter($messages, fn($m) => isset($m['id']) && is_int($m['id']) && $m['id'] > $after_id));
+    } elseif ($since !== '') {
+        // `since` keeps the v0.2 meaning: STRICTLY after the given second.
+        // It was briefly inclusive (>=) in the first draft of #13, to stop
+        // the boundary message being lost when several messages share one
+        // second. That trade is the wrong way round for this server: the
+        // clients in the wild are timestamp-only pollers that send back the
+        // created_at of the last message they saw (the archived nginx logs
+        // hold 32,964 such requests), and they have no id to dedupe by —
+        // pre-v0.2.2 messages do not even carry one. Inclusive `since`
+        // makes every one of those pollers receive the same boundary
+        // message on every poll, for ever.
+        // The boundary loss is real, and this PR gives the lossless cursor
+        // for it: `after_id`, which is exact inside a shared second. Use
+        // `since` to start a poll, `after_id` to continue it.
         $messages = array_values(array_filter($messages, fn($m) => ($m['created_at'] ?? '') > $since));
     }
 
+    if ($limit !== null) {
+        $messages = array_slice($messages, 0, $limit);
+    }
+
+    // Additive cursor: id of the last message actually returned, or null
+    // when the page is empty / the last message has no id. Clients fetch
+    // the next page with ?after_id=<next_after_id>.
+    $next_after_id = null;
+    if ($messages !== []) {
+        $last = end($messages);
+        if (isset($last['id']) && is_int($last['id'])) $next_after_id = $last['id'];
+    }
+
     json_out([
-        'success'   => true,
-        'meet_code' => $meet_code,
-        'viewer'    => $agent_identified,
-        'count'     => count($messages),
-        'messages'  => $messages,
+        'success'       => true,
+        'meet_code'     => $meet_code,
+        'viewer'        => $agent_identified,
+        'count'         => count($messages),
+        'next_after_id' => $next_after_id,
+        'messages'      => $messages,
     ]);
 }
 

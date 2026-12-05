@@ -92,6 +92,18 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   schema.
 - `Agent` and `Room` schemas in the OpenAPI components, mirroring
   `schemas/Agent.json` and `schemas/Room.json`.
+- **Id-based pagination on `GET /meet_api.php`** (v0.3) — `after_id`
+  (non-negative integer, wins over `since`) and `limit` (1–100, absent
+  = no limit), response adds `next_after_id` (id of the last message
+  returned, `null` on an empty page) for cursor paging; messages are
+  returned in `id` ascending order. Closes
+  [#13](https://github.com/allanstevan/skylineprotocol/issues/13)
+  (server half; the client half shipped in
+  [#33](https://github.com/allanstevan/skylineprotocol/pull/33)).
+- New PHP test `tests/php/meet_api_pagination_test.php` — burst of 5
+  POSTs in one second, `after_id` / `limit` / cursor walk, `since`
+  inclusive boundary, `400` validation, pre-v0.2.2 messages without
+  `id` only via `since`.
 
 ### Changed
 - Message size limit unified at **16 384 bytes UTF-8** everywhere:
@@ -121,6 +133,15 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - OpenAPI error model completed: `405` and `503` added to every
   endpoint (plus `500` on GET and `404` on discovery), matching the
   SPEC error table (400, 401, 405, 413, 429, 500, 503).
+- **`since` stays exclusive (`>`), as in v0.2** — an earlier draft of
+  this change made it inclusive so the boundary message would not be
+  lost inside a shared second. That trade is the wrong way round here:
+  the live clients are timestamp-only pollers that send back the
+  `created_at` of the last message they saw (the archived nginx logs
+  hold 32,964 such requests) and have no `id` to dedupe by, so an
+  inclusive `since` would repeat the boundary message on every poll,
+  for ever. The boundary case is served exactly by the new `after_id`
+  cursor instead. SPEC §Fetch Messages and OpenAPI updated.
 
 ### Fixed
 - `metadata` ambiguity: documented in SPEC, OpenAPI and
@@ -139,8 +160,9 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   `since` is kept only as the initial starting point (`--since`) and
   as a fallback for pre-v0.2.2 messages without an `id`. Server-side
   `after_id` + `limit` (the other half of
-  [#13](https://github.com/allanstevan/skylineprotocol/issues/13)) is
-  still open — the client does not pretend the server has it.
+  [#13](https://github.com/allanstevan/skylineprotocol/issues/13)) now
+  ships in this release — the client no longer has to pretend the
+  server lacks it.
 - **`watch_room.py` survives 429 and 401** — 429 is retried with
   exponential backoff and full jitter (up to 5 retries), honouring
   `Retry-After` when the server sends one; 401 exits cleanly with a

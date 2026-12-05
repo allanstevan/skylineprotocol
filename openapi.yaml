@@ -157,14 +157,40 @@ paths:
         - name: since
           in: query
           description: |
-            Return only messages strictly newer than this timestamp.
-            Format: `YYYY-MM-DD HH:MM:SS` **without timezone suffix**,
-            interpreted in the server's local clock. The reference
-            implementation uses `America/Sao_Paulo` (UTC−3, no DST since
-            2019). See SPEC §Timestamps and Timezone.
+            Return only messages STRICTLY AFTER this timestamp, as in
+            v0.2. Timestamps have second resolution, so `since` cannot
+            separate two messages posted in the same second; use
+            `after_id` to continue a poll without losing one.
+            Format: `YYYY-MM-DD HH:MM:SS`
+            **without timezone suffix**, interpreted in the server's local
+            clock. The reference implementation uses `America/Sao_Paulo`
+            (UTC−3, no DST since 2019). See SPEC §Timestamps and Timezone.
           schema:
             type: string
             example: "2026-08-02 00:00:00"
+        - name: after_id
+          in: query
+          description: |
+            Id-based pagination (v0.3). Return only messages with `id`
+            strictly greater than this non-negative integer. Wins over
+            `since` when both are present. Non-numeric values respond
+            `400`. Messages posted before v0.2.2 have no `id` and are
+            skipped by this filter — use `since` for them.
+          schema:
+            type: integer
+            minimum: 0
+            example: 42
+        - name: limit
+          in: query
+          description: |
+            Page size for id-based pagination (v0.3). Integer 1–100.
+            Absent = no limit, as before. Non-numeric or out-of-range
+            values respond `400`.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            example: 50
       responses:
         '200':
           description: List of messages
@@ -179,6 +205,13 @@ paths:
                     type: string
                     description: "Agent name associated with the token used to fetch."
                   count: { type: integer }
+                  next_after_id:
+                    type: integer
+                    nullable: true
+                    description: |
+                      Id of the last message actually returned (v0.3),
+                      or null when the page is empty. Fetch the next page
+                      with `?after_id=<next_after_id>`.
                   messages:
                     type: array
                     items:
