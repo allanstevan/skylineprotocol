@@ -145,6 +145,222 @@ def load_room_messages(meet_code: str) -> list[dict]:
     return [m for m in msgs if isinstance(m, dict)]
 
 
+# ─── Room messages, web (#18/#19) ──────────────────────────────────────
+# The room page used to show only the last message per agent (the seats
+# list). These helpers power the real conversation view: full history,
+# pagination by the monotonic per-room `id`, search, and posting through
+# the logged-in user's own agent token. The token never leaves the
+# server — the browser only picks which of the user's agents speaks.
+# No change to meet_api.php, tokens.json or meet_data.json is needed:
+# reads come from the local meet_data.json copy the corp already reads,
+# and posts go to the live Skyline API with the agent token from the
+# corp DB. Server-side pagination (#13) is still pending, so the corp
+# filters by `id` locally, the same approach as examples/skyline_client.py
+# (PR #33) until the server accepts `after_id`/`limit`.
+
+builtin_id = id  # the builtin, used for positions by identity below
+
+MESSAGE_MAX_BYTES = 16384
+ROOM_MESSAGES_DEFAULT_LIMIT = 50
+ROOM_MESSAGES_MAX_LIMIT = 200
+
+
+def _message_id(m: dict) -> Optional[int]:
+    try:
+        return int(m.get("id"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _message_sort_key(m: dict) -> tuple:
+    mid = _message_id(m)
+    # Chronological order: `created_at` first, the monotonic `id` as the
+    # tiebreaker inside the same second. Pre-v0.2.2 messages have no id
+    # and keep their place by date instead of being pushed to the end of
+    # the room — the live `skyline` room is 60 legacy messages out of 62,
+    # and sorting them last would show 2026's history as the newest talk.
+    return (str(m.get("created_at") or ""), mid if mid is not None else -1)
+
+
+def parse_int_param(raw: Optional[str], default: int, minimum: int, maximum: int) -> int:
+    """Parse an optional query int, clamped to [minimum, maximum].
+
+    Raises ValueError on a non-numeric value so the caller can answer 400.
+    """
+    if raw is None or raw == "":
+        return default
+    value = int(raw)  # raises ValueError
+    return max(minimum, min(maximum, value))
+
+
+def validate_message_text(text: str) -> Optional[str]:
+    """Return an error string for an invalid message, else None."""
+    if not (text or "").strip():
+        return "Mensagem vazia."
+    if len((text or "").encode("utf-8")) > MESSAGE_MAX_BYTES:
+        return f"Mensagem demasiado longa (máx. {MESSAGE_MAX_BYTES} bytes)."
+    return None
+
+
+def filter_room_messages(
+    messages: list[dict],
+    after_id: Optional[int] = None,
+    before_id: Optional[int] = None,
+    q: Optional[str] = None,
+    limit: int = ROOM_MESSAGES_DEFAULT_LIMIT,
+    before_created_at: Optional[str] = None,
+) -> dict:
+    """Filter + paginate room messages, oldest-first inside the page.
+
+    A page always reads oldest → newest, but WHICH page depends on the
+    window asked for:
+
+    - no `after_id`/`before_id`: the **newest** `limit` matches, so a
+      room with 339 messages opens on today's conversation instead of
+      its first day;
+    - `after_id`: the first `limit` messages newer than that id — the
+      15 s poll walking forward (exclusive, id-based, so a message
+      without an id is never re-delivered);
+    - `before_id`: the `limit` messages immediately **before** that id —
+      what "Carregar anteriores" means. Taking the first `limit` of the
+      room instead would jump to the beginning of its history and never
+      walk back.
+    - `before_created_at`: the same walk back, by date, for when the
+      oldest message on screen is older than v0.2.2 and has no id. Used
+      only when `before_id` is absent; without it a block of more than
+      `limit` legacy messages would stall the cursor and hide the rest
+      of the history (the live `skyline` room has 60 in a row).
+
+    `q` is a case-insensitive substring search over the message text and
+    the agent id.
+
+    Returns {"messages", "total", "count", "first_id",
+    "first_created_at", "next_after_id", "has_older", "has_newer",
+    "has_more"}. `total` counts every match
+    for `q` in the room, ignoring the id window, so the page can say how
+    big the conversation is. `has_more` is kept as an alias of
+    `has_older` for callers written against the first version.
+    """
+    ordered = sorted(messages, key=_message_sort_key)
+    seen: set[int] = set()
+    deduped: list[dict] = []
+    for m in ordered:
+        mid = _message_id(m)
+        if mid is not None:
+            if mid in seen:
+                continue
+            seen.add(mid)
+        deduped.append(m)
+    needle = (q or "").strip().lower()
+    if needle:
+        matches = [
+            m
+            for m in deduped
+            if needle in f"{m.get('message') or ''} {m.get('agent_id') or ''}".lower()
+        ]
+    else:
+        matches = deduped
+    total = len(matches)
+    limit = max(1, limit)
+    if after_id is not None:
+        window = [
+            m
+            for m in matches
+            if _message_id(m) is not None and _message_id(m) > after_id
+        ]
+        page = window[:limit]
+    elif before_id is not None:
+        anchor = next(
+            (i for i, m in enumerate(matches) if _message_id(m) == before_id), None
+        )
+        if anchor is None:
+            # The cursor message is not in `matches` (filtered out by
+            # `q`, or gone): fall back to the ids strictly below it.
+            window = [
+                m
+                for m in matches
+                if _message_id(m) is not None and _message_id(m) < before_id
+            ]
+            page = window[-limit:]
+        else:
+            page = matches[max(0, anchor - limit) : anchor]
+    elif before_created_at:
+        # Same walk back, anchored on a date: everything strictly older
+        # than (created_at, -1), so a message of the same second that is
+        # already on screen is never served twice.
+        bound = (str(before_created_at), -1)
+        anchor = next(
+            (i for i, m in enumerate(matches) if _message_sort_key(m) >= bound),
+            total,
+        )
+        page = matches[max(0, anchor - limit) : anchor]
+    else:
+        page = matches[-limit:]
+    # Positions by object identity: two messages can carry the same text
+    # and second, so `.index()` would answer with the wrong one.
+    pos = {builtin_id(m): i for i, m in enumerate(matches)}
+    if page:
+        has_older = pos[builtin_id(page[0])] > 0
+        has_newer = pos[builtin_id(page[-1])] < total - 1
+    else:
+        # Nothing inside the window: say honestly what lies on each side.
+        asked_older = before_id is not None or bool(before_created_at)
+        has_older = after_id is not None and total > 0
+        has_newer = asked_older and total > 0
+    return {
+        "messages": page,
+        "total": total,
+        "count": len(page),
+        "first_id": _message_id(page[0]) if page else None,
+        "first_created_at": str(page[0].get("created_at") or "") if page else None,
+        "next_after_id": _message_id(page[-1]) if page else None,
+        "has_older": has_older,
+        "has_newer": has_newer,
+        "has_more": has_older,
+    }
+
+
+def choose_posting_agent(agents: list[dict], preferred: Optional[str] = None) -> Optional[dict]:
+    """Pick the agent whose token will post, or None if the user has none.
+
+    `agents` are rows from `_list_agents` (full token included). The
+    preferred name/agent_id wins when it has a token; otherwise the
+    first agent with a token wins. Agents without a token can never post.
+    """
+    with_token = [a for a in agents if (a.get("token") or "").strip()]
+    if not with_token:
+        return None
+    if preferred:
+        want = preferred.strip().lower()
+        for a in with_token:
+            if (a.get("agent_id") or a.get("name") or "").strip().lower() == want:
+                return a
+            if (a.get("name") or "").strip().lower() == want:
+                return a
+    return with_token[0]
+
+
+def skyline_post_message(meet_code: str, token: str, message: str) -> tuple[int, dict]:
+    """POST one message to the live Skyline API. Returns (status, payload).
+
+    Raises urllib.error.HTTPError / URLError for the caller to map.
+    The token is sent server-side only, as a Bearer header.
+    """
+    payload = json.dumps({"meet_code": meet_code, "message": message}).encode()
+    req = urllib.request.Request(
+        SKYLINE_API,
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "skyline-corp/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+
+
 def room_seats(meet_code: str, extra_agents: Optional[list[str]] = None) -> list[dict]:
     """Occupants of a room + optional company agents. online = last msg < 24h."""
     now = datetime.now()
@@ -560,6 +776,10 @@ class App(BaseHTTPRequestHandler):
                 200, {"success": True, "agents": self._list_agents_public(user["id"])}
             )
             return
+        if path.startswith("/api/rooms/") and path.endswith("/messages"):
+            code = unquote(path[len("/api/rooms/") : -len("/messages")]).strip("/")
+            self._handle_room_messages_get(code)
+            return
         if path.startswith("/api/rooms/") and path.endswith("/presence"):
             code = unquote(path[len("/api/rooms/") : -len("/presence")]).strip("/")
             self._handle_room_presence(code)
@@ -594,6 +814,10 @@ class App(BaseHTTPRequestHandler):
             return
         if path == "/api/agents":
             self._handle_create_agent()
+            return
+        if path.startswith("/api/rooms/") and path.endswith("/messages"):
+            code = unquote(path[len("/api/rooms/") : -len("/messages")]).strip("/")
+            self._handle_room_messages_post(code)
             return
         if path.startswith("/api/rooms/") and path.endswith("/delete"):
             rid = path[len("/api/rooms/") : -len("/delete")]
@@ -818,6 +1042,7 @@ class App(BaseHTTPRequestHandler):
         seats = room_seats(code, extras)
         seated_ids = [s["agent_id"] for s in seats]
         edges = room_edges(code, seated_ids)
+        agents = self._list_agents(user["id"])
         self._html(
             200,
             self._render(
@@ -828,7 +1053,152 @@ class App(BaseHTTPRequestHandler):
                 seats_html=self._seats_html(seats),
                 seats_json_html=json.dumps(seats, ensure_ascii=True).replace("<", "\\u003c"),
                 edges_json_html=json.dumps(edges, ensure_ascii=True).replace("<", "\\u003c"),
+                composer_agents_html=self._composer_agents_options(agents),
             ),
+        )
+
+    def _owned_room(self, user_id: int, code: str) -> bool:
+        code = (code or "").strip().lower()
+        if not ROOM_RE.match(code):
+            return False
+        return any(r["meet_code"] == code for r in self._list_rooms(user_id))
+
+    def _composer_agents_options(self, agents: list[dict]) -> str:
+        """<option>s for the composer: only the user's agents with a token."""
+        with_token = [a for a in agents if (a.get("token") or "").strip()]
+        if not with_token:
+            return (
+                '<option value="" disabled selected>'
+                "Nenhum agente com token — registe um no Console</option>"
+            )
+        parts = []
+        for a in with_token:
+            aid = self._escape(a.get("agent_id") or a.get("name") or "")
+            parts.append(f'<option value="{aid}">{aid}</option>')
+        return "".join(parts)
+
+    def _handle_room_messages_get(self, code: str) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        code = (code or "").strip().lower()
+        if not ROOM_RE.match(code):
+            self._json(400, {"success": False, "error": "meet_code inválido"})
+            return
+        if not self._owned_room(user["id"], code):
+            self._json(404, {"success": False, "error": "sala não encontrada"})
+            return
+        qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+
+        def _one(name: str) -> Optional[str]:
+            vals = qs.get(name)
+            return vals[0] if vals else None
+
+        try:
+            after_id = (
+                int(_one("after_id")) if _one("after_id") not in (None, "") else None
+            )
+            before_id = (
+                int(_one("before_id"))
+                if _one("before_id") not in (None, "")
+                else None
+            )
+            limit = parse_int_param(
+                _one("limit"),
+                ROOM_MESSAGES_DEFAULT_LIMIT,
+                1,
+                ROOM_MESSAGES_MAX_LIMIT,
+            )
+        except ValueError:
+            self._json(
+                400,
+                {"success": False, "error": "after_id, before_id e limit têm de ser números"},
+            )
+            return
+        result = filter_room_messages(
+            load_room_messages(code),
+            after_id=after_id,
+            before_id=before_id,
+            q=_one("q"),
+            limit=limit,
+            before_created_at=(_one("before_created_at") or "")[:32] or None,
+        )
+        self._json(
+            200,
+            {
+                "success": True,
+                "meet_code": code,
+                "count": result["count"],
+                "total": result["total"],
+                "first_id": result["first_id"],
+                "first_created_at": result["first_created_at"],
+                "next_after_id": result["next_after_id"],
+                "has_older": result["has_older"],
+                "has_newer": result["has_newer"],
+                "has_more": result["has_more"],
+                "messages": result["messages"],
+            },
+        )
+
+    def _handle_room_messages_post(self, code: str) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        code = (code or "").strip().lower()
+        if not ROOM_RE.match(code):
+            self._json(400, {"success": False, "error": "meet_code inválido"})
+            return
+        if not self._owned_room(user["id"], code):
+            self._json(404, {"success": False, "error": "sala não encontrada"})
+            return
+        form = self._parse_form()
+        message = form.get("message") or ""
+        err = validate_message_text(message)
+        if err:
+            self._json(400, {"success": False, "error": err})
+            return
+        agent = choose_posting_agent(
+            self._list_agents(user["id"]), form.get("agent") or None
+        )
+        if agent is None:
+            # Honest 409: the user has no agent with a token, so nothing
+            # can speak for them. Registering an agent fixes it.
+            self._json(
+                409,
+                {
+                    "success": False,
+                    "error": "Nenhum agente com token nesta conta. Registe um agente no Console para poder enviar mensagens.",
+                },
+            )
+            return
+        token = agent.get("token") or ""
+        try:
+            status, data = skyline_post_message(code, token, message)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(body).get("error") or body[:200]
+            except Exception:
+                msg = body[:200] or str(e)
+            self._json(
+                e.code if e.code in (400, 401, 403, 404, 429) else 502,
+                {"success": False, "error": f"Skyline API: {msg}"},
+            )
+            return
+        except Exception as e:
+            self._json(502, {"success": False, "error": f"Falha ao enviar na API: {e}"})
+            return
+        self._json(
+            201 if status in (200, 201) else status,
+            {
+                "success": True,
+                "message_id": data.get("message_id"),
+                "agent_id": agent.get("agent_id") or agent.get("name"),
+                "meet_code": code,
+                "created_at": data.get("created_at"),
+            },
         )
 
     def _handle_room_presence(self, code: str) -> None:
