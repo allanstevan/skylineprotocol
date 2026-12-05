@@ -76,9 +76,26 @@ function token_parse_v2(string $token): ?array {
     return ['key_id' => $m[1], 'secret' => $m[2]];
 }
 
-/** True for a legacy (v0.2) token: sk_ + 48 hex chars, no key_id. */
+/**
+ * True when the token can be an unmigrated v0.2 record — i.e. when the
+ * map key IS the token itself.
+ *
+ * This is deliberately not a format whitelist. The v0.2 server never
+ * validated the shape: it looked the bearer up in `tokens.json` and
+ * authenticated whatever key matched. The live file still holds three
+ * shapes besides `sk_` + 48 hex — keys with an `mb_` prefix and
+ * underscores, 12-character keys with no prefix, and 35-character
+ * `sk_` keys — 9 of 41 records on 2026-12-05. Narrowing this to one
+ * regex would answer 401 to those agents on the first request after
+ * the deploy, which breaks the rule that old tokens keep working.
+ *
+ * Authentication is unchanged: the legacy branch only succeeds when
+ * `$tokens[$token]` exists, exactly as v0.2 did. The length bound is
+ * a sanity guard against an absurd Authorization header, not a
+ * credential check.
+ */
 function token_is_legacy_format(string $token): bool {
-    return (bool) preg_match('/^sk_[0-9a-f]{48}$/', $token);
+    return $token !== '' && strlen($token) <= 512;
 }
 
 /** Hash a secret. Returns ['hash' => ..., 'algo' => 'argon2id'|'bcrypt']. */
@@ -162,13 +179,16 @@ function token_verify(array $tokens, string $token): array {
     $v2 = token_parse_v2($token);
     if ($v2 !== null) {
         $rec = $tokens[$v2['key_id']] ?? null;
-        if (!is_array($rec) || !isset($rec['hash'])) {
-            return $base;
+        if (is_array($rec) && isset($rec['hash'])) {
+            if (!password_verify($v2['secret'], (string) $rec['hash'])) {
+                // A real v2 token with the wrong secret. Never fall back.
+                return $base;
+            }
+            return token_verify_record($rec, $v2['key_id'], $base);
         }
-        if (!password_verify($v2['secret'], (string) $rec['hash'])) {
-            return $base;
-        }
-        return token_verify_record($rec, $v2['key_id'], $base);
+        // No v2 record under that key_id. The value may still be a
+        // legacy plain-text key that happens to match the v2 shape, so
+        // fall through to the legacy lookup instead of rejecting it.
     }
 
     if (token_is_legacy_format($token)) {

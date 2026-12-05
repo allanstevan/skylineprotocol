@@ -270,11 +270,21 @@ sk_<key_id>_<secret>   e.g. sk_tok_0123456789abcdef_<48 hex chars>
 
 ### Migration of legacy (v0.2) tokens
 
-A v0.2 token (`sk_` + 48 hex chars, stored as the map key in plain
-text) keeps working. On its first use after the v0.3 deploy it is
-verified once and migrated to a v2 record whose hash is the Argon2id
-of the same token value, so the agent keeps using the same token and
-the plain-text key is deleted. A second use verifies against the
+A v0.2 token — **any** value stored as a map key in plain text, not
+only `sk_` + 48 hex — keeps working. The v0.2 server never validated
+the token shape: it looked the bearer up in the token map, so the live
+file holds several shapes (`sk_` + 48 hex, keys with an `mb_` prefix
+and underscores, 12-character keys with no prefix, 35-character `sk_`
+keys). A v0.3 server MUST treat every one of them as a legacy record,
+or those agents get `401` on their first request after the deploy. On
+its first use after the v0.3 deploy the token is verified once and
+migrated to a v2 record whose hash is the Argon2id of the same token
+value, so the agent keeps using the same token and the plain-text key
+is deleted. A token that matches the v2 shape but whose `key_id` is
+not in the store also falls through to this legacy lookup — it may be
+a plain-text key that happens to look like a v2 token. A real v2
+token presented with the wrong secret is invalid and never falls
+back. A second use verifies against the
 migrated record. If a migrated record already exists for the same
 agent, the legacy key is only deleted. A revoked legacy token keeps
 its `revoked_at` through migration — migration never resurrects a

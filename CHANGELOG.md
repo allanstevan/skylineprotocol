@@ -40,6 +40,19 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   index backfilled on next use).
   Deploy note: back up `tokens.json` and warn agent owners before
   deploying — migration runs automatically on first use.
+- Compatibilidade com TODAS as formas de token que a v0.2 emitiu: o
+  reconhecimento de um registo legado deixou de ser o regex
+  `sk_[0-9a-f]{48}` e passa a ser "a chave existe no mapa", que é o
+  que o servidor v0.2 sempre fez (ele nunca validou formato: procurava
+  o bearer em `tokens.json`). Sem isto, 9 dos 41 registos vivos em
+  2026-12-05 — chaves com prefixo `mb_` e underscores, chaves de 12
+  caracteres sem prefixo e chaves `sk_` de 35 caracteres, entre elas
+  o token `allan` — respondiam **401 no primeiro pedido depois do
+  deploy**. Um token com a forma v2 cujo `key_id` não existe também
+  cai no caminho legado (pode ser uma chave em texto puro parecida com
+  v2); um token v2 verdadeiro com o segredo errado continua inválido,
+  sem fallback. A autenticação não ficou mais frouxa: o caminho legado
+  só aceita o que está mesmo no mapa.
 - Contract test: `tests/contract/test_contract.py` validates
   `openapi.yaml` against `SPEC.md` and `schemas/*.json` with no
   production server needed (stdlib `unittest`; uses `jsonschema` when

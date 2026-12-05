@@ -188,6 +188,62 @@ $v = token_verify($fix_v2, $fix_v2_token);
 check($v['status'] === 'ok' && $v['key_id'] === 'tok_abababababababab', 'fixture: tokens-v2.json verifies with known fake secret');
 check(token_rate_bucket($v['record'], $v['key_id']) === 'tok_abababababababab', 'fixture: rate bucket from v2 fixture');
 
+// ── legacy shapes that exist in the live tokens.json ──────────────────
+// Production never validated the token format: it looked the bearer up
+// in the map. On 2026-12-05, 9 of 41 live records are NOT sk_ + 48 hex
+// (an `mb_` prefix with underscores, 12-character keys with no prefix,
+// 35-character `sk_` keys). All of them must keep authenticating and
+// must migrate, or those agents get a 401 on the first request after
+// the deploy. Values below are invented; only the SHAPES are real.
+$shapes = [
+    'mb_live_abc_123456789'              => 'mb_ prefix, 3 underscores',
+    'sk_ffNxyz_abc123def456789012345678' => 'sk_ 35 chars, 2 underscores',
+    'sk_blLxyzabc123def4567890123456789' => 'sk_ 35 chars, 1 underscore',
+    'q1w2e3r4t5y6'                       => '12 chars, no prefix',
+];
+foreach ($shapes as $tok => $shape) {
+    $store = [$tok => [
+        'name' => 'shape-agent', 'agent_id' => 'shape-agent',
+        'service' => 'agent', 'created_at' => '2026-01-01T00:00:00+00:00',
+    ]];
+    $r = token_verify($store, $tok);
+    check($r['status'] === 'ok' && $r['needs_migration'] === true,
+        "legacy shape: $shape authenticates and asks for migration");
+    $mig = token_migrate_legacy($store, $tok);
+    check($mig !== null && !isset($store[$tok]),
+        "legacy shape: $shape migrates and drops the plain-text key");
+    check(token_verify($store, $tok)['status'] === 'ok',
+        "legacy shape: $shape still authenticates after migration");
+}
+// A string-valued record (oldest shape of all) with a non-sk_ key.
+$string_store = ['gemini123456' => 'agente-legado'];
+$r = token_verify($string_store, 'gemini123456');
+check($r['status'] === 'ok' && ($r['record']['agent_id'] ?? null) === 'agente-legado',
+    'legacy shape: string-valued record with a 12-char key authenticates');
+
+// The widened check must not authenticate anything that is not in the map.
+check(token_verify($string_store, 'nao-existe-mesmo')['status'] === 'invalid',
+    'legacy shape: a token absent from the map is still invalid');
+check(token_verify($string_store, '')['status'] === 'invalid',
+    'legacy shape: empty token is invalid');
+
+// A v2-shaped token whose key_id is unknown falls through to the legacy
+// lookup (it may be a plain-text key that looks like v2), but only
+// authenticates if the map really holds it.
+$v2_shaped = 'sk_tok_0123456789abcdef_' . str_repeat('ef', 24);
+check(token_verify([], $v2_shaped)['status'] === 'invalid',
+    'v2-shaped token with unknown key_id and not in the map is invalid');
+$as_legacy = [$v2_shaped => ['name' => 'parece-v2', 'agent_id' => 'parece-v2']];
+check(token_verify($as_legacy, $v2_shaped)['status'] === 'ok',
+    'v2-shaped token that is really a plain-text map key still authenticates');
+
+// A real v2 token with the wrong secret must NOT fall back to legacy.
+$created = token_create('wrong-secret-agent', 'wrong-secret-agent', 'agent');
+$store_v2 = [$created['key_id'] => $created['record']];
+$tampered = 'sk_' . $created['key_id'] . '_' . str_repeat('00', 24);
+check(token_verify($store_v2, $tampered)['status'] === 'invalid',
+    'v2 token with the wrong secret is invalid, no legacy fallback');
+
 echo "\n$passed passed, $failed failed\n";
 if ($failed > 0) {
     echo "Failures:\n";
