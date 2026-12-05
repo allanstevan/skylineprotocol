@@ -18,6 +18,7 @@ fi
 
 sed "s|/home/allan/skyline_data|$DATA|g" "$ROOT/meet_api.php" > "$WORK/meet_api.php"
 sed "s|/home/allan/skyline_data|$DATA|g" "$ROOT/well_known_agent.php" > "$WORK/well_known_agent.php"
+cp "$ROOT/token_store.php" "$WORK/token_store.php"
 cp "$ROOT/testroom.html" "$WORK/testroom.html"
 
 echo "data dir: $DATA"

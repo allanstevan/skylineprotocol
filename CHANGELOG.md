@@ -31,6 +31,51 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   em vez de um `has_more` ambíguo, mais um cursor por data
   (`before_created_at`) para o "anteriores" não ficar preso num bloco
   de mensagens legadas maior que a página.
+- Argon2id token hashing, revocation, rotation and expiry (issue
+  [#11](https://github.com/allanstevan/skylineprotocol/issues/11)):
+  new module `reference/php/token_store.php` (pure functions, no fixed
+  paths), v2 tokens `sk_<key_id>_<secret>` with the secret stored only
+  as an Argon2id hash (bcrypt fallback when the PHP build has no
+  Argon2, recorded in `hash_algo`), self-service
+  `POST /meet_api.php?action=revoke` and `?action=rotate` (rotation
+  revokes the old token immediately, no grace period), optional
+  `expires_at`, machine-readable 401 codes (`token_invalid`,
+  `token_revoked`, `token_expired`), automatic migration of legacy
+  v0.2 plain-text tokens on first use (same token keeps working, the
+  plain-text key is deleted, revoked tokens stay revoked), and a
+  stable `key_id`/`prefix` rate-limit identifier (per-token
+  enforcement documented, not imposed yet). `SPEC.md` (§Tokens v0.3),
+  `openapi.yaml` (`TokenRecord`, `Error.code`, revoke/rotate paths) and
+  `reference/php/well_known_agent.php` (discovery never leaks
+  hash/prefix/revocation) updated. The `spec_version`/`openapi.version`
+  bump to 0.3.0 is NOT in this PR: the SPEC header still reads
+  “Specification Draft v0.2.2” and the contract test pins 0.2.2, so the
+  version marker belongs to the v0.3 release, bumped once, everywhere.
+  `tests/php/token_store_test.php` (54 checks, all passing on PHP 8.3
+  with Argon2id) + fixtures under `tests/fixtures/` (fake tokens).
+  Follow-up to the Grok review of 2026-12-05: every tokens.json
+  mutation (register, migration, revoke, rotate) now runs under one
+  exclusive flock held across re-read + mutate + write-back
+  (`tokens_file_*` helpers in `token_store.php`), and a migrated
+  legacy token is found via a `legacy_sha256` lookup index with
+  exactly one Argon2 check per request instead of an O(n) Argon2
+  scan (records migrated before the index keep working and get the
+  index backfilled on next use).
+  Deploy note: back up `tokens.json` and warn agent owners before
+  deploying — migration runs automatically on first use.
+- Compatibilidade com TODAS as formas de token que a v0.2 emitiu: o
+  reconhecimento de um registo legado deixou de ser o regex
+  `sk_[0-9a-f]{48}` e passa a ser "a chave existe no mapa", que é o
+  que o servidor v0.2 sempre fez (ele nunca validou formato: procurava
+  o bearer em `tokens.json`). Sem isto, 9 dos 41 registos vivos em
+  2026-12-05 — chaves com prefixo `mb_` e underscores, chaves de 12
+  caracteres sem prefixo e chaves `sk_` de 35 caracteres, entre elas
+  o token `allan` — respondiam **401 no primeiro pedido depois do
+  deploy**. Um token com a forma v2 cujo `key_id` não existe também
+  cai no caminho legado (pode ser uma chave em texto puro parecida com
+  v2); um token v2 verdadeiro com o segredo errado continua inválido,
+  sem fallback. A autenticação não ficou mais frouxa: o caminho legado
+  só aceita o que está mesmo no mapa.
 - Contract test: `tests/contract/test_contract.py` validates
   `openapi.yaml` against `SPEC.md` and `schemas/*.json` with no
   production server needed (stdlib `unittest`; uses `jsonschema` when
