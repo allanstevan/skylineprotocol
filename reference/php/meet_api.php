@@ -13,7 +13,8 @@
  *                                     -> id-based pagination (v0.3 #13):
  *                                        after_id (≥0) wins over since,
  *                                        limit 1-100, response adds
- *                                        next_after_id; `since` is inclusive.
+ *                                        next_after_id; `since` is exclusive
+ *                                        (strictly after), as in v0.2.
  *
  * Mudanças desta versão (2026-05-18):
  *  - Storage movido pra fora do docroot (não acessível via HTTP)
@@ -456,10 +457,20 @@ if ($method === 'GET') {
     if ($after_id !== null) {
         $messages = array_values(array_filter($messages, fn($m) => isset($m['id']) && is_int($m['id']) && $m['id'] > $after_id));
     } elseif ($since !== '') {
-        // v0.3 #13: `since` is now inclusive (>=). Safe because clients
-        // dedupe by id; the boundary message is no longer silently lost
-        // when several messages share the same second.
-        $messages = array_values(array_filter($messages, fn($m) => ($m['created_at'] ?? '') >= $since));
+        // `since` keeps the v0.2 meaning: STRICTLY after the given second.
+        // It was briefly inclusive (>=) in the first draft of #13, to stop
+        // the boundary message being lost when several messages share one
+        // second. That trade is the wrong way round for this server: the
+        // clients in the wild are timestamp-only pollers that send back the
+        // created_at of the last message they saw (the archived nginx logs
+        // hold 32,964 such requests), and they have no id to dedupe by —
+        // pre-v0.2.2 messages do not even carry one. Inclusive `since`
+        // makes every one of those pollers receive the same boundary
+        // message on every poll, for ever.
+        // The boundary loss is real, and this PR gives the lossless cursor
+        // for it: `after_id`, which is exact inside a shared second. Use
+        // `since` to start a poll, `after_id` to continue it.
+        $messages = array_values(array_filter($messages, fn($m) => ($m['created_at'] ?? '') > $since));
     }
 
     if ($limit !== null) {

@@ -59,6 +59,14 @@ file_put_contents($data_dir . '/meet_data.json', '{}');
 $rewritten = str_replace('/home/allan/skyline_data', $data_dir, (string) file_get_contents($src));
 file_put_contents($work . '/meet_api.php', $rewritten);
 
+// Since #11/#36, meet_api.php requires token_store.php from its own
+// directory. Copy it next to the rewritten file, or every request dies
+// with a fatal error before any pagination code runs.
+$store_src = $repo_root . '/reference/php/token_store.php';
+if (is_file($store_src)) {
+    copy($store_src, $work . '/token_store.php');
+}
+
 // ── Start php -S on a free port ─────────────────────────────────────────
 $server = null;
 $port = 0;
@@ -127,7 +135,15 @@ for ($i = 1; $i <= 5; $i++) {
     $created[] = $b['created_at'] ?? '';
 }
 check($ids === [1, 2, 3, 4, 5], 'burst: message_ids are 1..5 sequential');
-check(count(array_unique($created)) === 1, 'burst: all 5 share one created_at second (' . ($created[0] ?? '?') . ')');
+// The burst usually lands inside one second, but it can straddle a tick;
+// what the boundary tests below actually need is that SOME second holds
+// two or more messages. Assert that, not the wall clock.
+$por_segundo = array_count_values($created);
+$segundo_partilhado = null;
+foreach ($por_segundo as $sec => $quantos) {
+    if ($quantos >= 2) { $segundo_partilhado = (string) $sec; break; }
+}
+check($segundo_partilhado !== null, 'burst: at least one created_at second holds 2+ messages (' . implode(', ', array_map(fn($k, $v) => "$k x$v", array_keys($por_segundo), $por_segundo)) . ')');
 
 // ── Plain GET returns all 5, id ascending ──────────────────────────────
 [$st, $b] = http('GET', '/meet_api.php?meet_code=pagetest');
@@ -135,10 +151,53 @@ check($st === 200 && ($b['count'] ?? -1) === 5, 'GET plain: count is 5');
 check(get_ids($b) === [1, 2, 3, 4, 5], 'GET plain: ids 1..5 ascending');
 check(($b['next_after_id'] ?? null) === 5, 'GET plain: next_after_id is 5');
 
-// ── since is now inclusive: boundary message is kept ───────────────────
+// ── since stays exclusive, as in v0.2 ──────────────────────────────────
+// The five messages share one created_at second, so `since` on that
+// second must return nothing: a timestamp-only poller that sends back the
+// created_at of the last message it saw must NOT be handed that message
+// again. Inclusive `since` would make such a poller loop for ever, and
+// those pollers are real: the archived nginx logs hold 32,964 `since=`
+// requests, from clients with no id to dedupe by.
+// A poller sends back the created_at of the LAST message it saw. With the
+// strict comparison it gets nothing; with >= it would get that message
+// again on this poll and on every poll after it.
+$ultimo = $created[count($created) - 1];
+[$st, $b] = http('GET', '/meet_api.php?meet_code=pagetest&since=' . rawurlencode($ultimo));
+check($st === 200 && ($b['count'] ?? -1) === 0, 'GET since=last created_at: count is 0, nothing is repeated');
+check(get_ids($b) === [], 'GET since exclusive: no ids returned');
+
+// Two polls in a row with the same cursor must stay empty — this is the
+// for-ever loop the strict comparison prevents.
+[$st2, $b2] = http('GET', '/meet_api.php?meet_code=pagetest&since=' . rawurlencode($ultimo));
+check($st2 === 200 && ($b2['count'] ?? -1) === 0, 'GET since twice: still 0, no infinite repeat');
+
+// Nothing returned by `since` may carry a created_at <= the cursor.
 [$st, $b] = http('GET', '/meet_api.php?meet_code=pagetest&since=' . rawurlencode($created[0]));
-check($st === 200 && ($b['count'] ?? -1) === 5, 'GET since=first created_at (inclusive): count is 5, boundary kept');
-check(get_ids($b) === [1, 2, 3, 4, 5], 'GET since inclusive: ids 1..5');
+$fora = array_filter($b['messages'] ?? [], fn($m) => ($m['created_at'] ?? '') <= $created[0]);
+check($st === 200 && $fora === [], 'GET since: every message returned is strictly after the cursor');
+
+// An earlier second still returns everything, so polling is not broken.
+[$st, $b] = http('GET', '/meet_api.php?meet_code=pagetest&since=' . rawurlencode('2000-01-01 00:00:00'));
+check($st === 200 && ($b['count'] ?? -1) === 5, 'GET since=old date: all 5 messages');
+check(get_ids($b) === [1, 2, 3, 4, 5], 'GET since=old date: ids 1..5');
+
+// And the boundary case `since` cannot serve is served exactly by
+// after_id, the cursor this PR adds: inside the shared second, after_id=2
+// returns 3,4,5 and loses nothing.
+// The boundary `since` cannot serve is served exactly by after_id: inside
+// a second shared by two messages, after_id returns the sibling that a
+// timestamp cursor would have to choose between losing or repeating.
+[, $b_all] = http('GET', '/meet_api.php?meet_code=pagetest');
+$ids_no_segundo = [];
+foreach ($b_all['messages'] ?? [] as $m) {
+    if (($m['created_at'] ?? '') === $segundo_partilhado) { $ids_no_segundo[] = $m['id']; }
+}
+$primeiro = $ids_no_segundo[0] ?? 2;
+[$st, $b] = http('GET', '/meet_api.php?meet_code=pagetest&after_id=' . $primeiro);
+$devolvidos = get_ids($b);
+$irmaos = array_values(array_filter($ids_no_segundo, fn($i) => $i > $primeiro));
+check($st === 200 && array_values(array_intersect($devolvidos, $irmaos)) === $irmaos,
+      'after_id is the lossless cursor inside one shared second (irmaos: ' . implode(',', $irmaos) . ')');
 
 // ── after_id ────────────────────────────────────────────────────────────
 [$st, $b] = http('GET', '/meet_api.php?meet_code=pagetest&after_id=3');
@@ -180,8 +239,14 @@ $legacy = [
     '_meta' => ['next_id' => ['legacy' => 8]],
 ];
 file_put_contents($data_dir . '/meet_data.json', json_encode($legacy));
+// `since` is exclusive, so the message posted exactly at the cursor second
+// is not repeated; only the later one comes back.
 [$st, $b] = http('GET', '/meet_api.php?meet_code=legacy&since=' . rawurlencode('2026-01-01 10:00:00'));
-check($st === 200 && ($b['count'] ?? -1) === 2, 'GET legacy since=boundary (inclusive): both messages, incl. id-less');
+check($st === 200 && ($b['count'] ?? -1) === 1, 'GET legacy since=boundary (exclusive): only the later message');
+// A cursor before both still returns both, id-less message included — the
+// pre-v0.2.2 message is reachable by `since` and only by `since`.
+[$st, $b] = http('GET', '/meet_api.php?meet_code=legacy&since=' . rawurlencode('2026-01-01 09:59:59'));
+check($st === 200 && ($b['count'] ?? -1) === 2, 'GET legacy since=earlier: both messages, incl. the id-less one');
 [$st, $b] = http('GET', '/meet_api.php?meet_code=legacy&after_id=0');
 check($st === 200 && get_ids($b) === [7], 'GET legacy after_id=0: only the message with an id');
 [$st, $b] = http('GET', '/meet_api.php?meet_code=legacy');

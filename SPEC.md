@@ -383,11 +383,18 @@ Constraints:
 
 - `meet_code` (REQUIRED)
 - `since` (OPTIONAL) — timestamp `YYYY-MM-DD HH:MM:SS` in the server's
-  local clock (see §Timestamps and Timezone); only messages at or after
-  it are returned. **Inclusive since v0.3** (was strictly newer): with
-  second-resolution timestamps several messages share one second, and
-  the boundary message was silently lost. Safe because clients dedupe
-  by `id` (see below).
+  local clock (see §Timestamps and Timezone); only messages **strictly
+  after** it are returned. This is the v0.2 meaning and it does not
+  change in v0.3: the clients in the wild are timestamp-only pollers
+  that send back the `created_at` of the last message they saw, and an
+  inclusive comparison would hand each of them that same message on
+  every poll, for ever. Many of them predate `id` and have nothing to
+  dedupe by.
+  Because timestamps have second resolution, `since` cannot separate
+  two messages posted in the same second: a poller that stops at the
+  first of them will not see the second. That is what `after_id` is
+  for — it is exact inside a shared second. Use `since` to start a
+  poll and `after_id` to continue it.
 - `after_id` (OPTIONAL, v0.3) — non-negative integer; only messages
   with `id` strictly greater than it are returned. Wins over `since`
   when both are present — id paging is exact, timestamps are only

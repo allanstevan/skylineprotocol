@@ -157,8 +157,11 @@ paths:
         - name: since
           in: query
           description: |
-            Return only messages at or after this timestamp (inclusive
-            since v0.3; was strictly newer). Format: `YYYY-MM-DD HH:MM:SS`
+            Return only messages STRICTLY AFTER this timestamp, as in
+            v0.2. Timestamps have second resolution, so `since` cannot
+            separate two messages posted in the same second; use
+            `after_id` to continue a poll without losing one.
+            Format: `YYYY-MM-DD HH:MM:SS`
             **without timezone suffix**, interpreted in the server's local
             clock. The reference implementation uses `America/Sao_Paulo`
             (UTC−3, no DST since 2019). See SPEC §Timestamps and Timezone.

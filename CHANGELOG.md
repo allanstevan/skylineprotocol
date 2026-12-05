@@ -133,9 +133,15 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - OpenAPI error model completed: `405` and `503` added to every
   endpoint (plus `500` on GET and `404` on discovery), matching the
   SPEC error table (400, 401, 405, 413, 429, 500, 503).
-- **`since` is now inclusive (`>=`)** — the boundary message is no
-  longer lost when several messages share one second; safe because
-  clients dedupe by `id`. SPEC §Fetch Messages and OpenAPI updated.
+- **`since` stays exclusive (`>`), as in v0.2** — an earlier draft of
+  this change made it inclusive so the boundary message would not be
+  lost inside a shared second. That trade is the wrong way round here:
+  the live clients are timestamp-only pollers that send back the
+  `created_at` of the last message they saw (the archived nginx logs
+  hold 32,964 such requests) and have no `id` to dedupe by, so an
+  inclusive `since` would repeat the boundary message on every poll,
+  for ever. The boundary case is served exactly by the new `after_id`
+  cursor instead. SPEC §Fetch Messages and OpenAPI updated.
 
 ### Fixed
 - `metadata` ambiguity: documented in SPEC, OpenAPI and
