@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Skyline Protocol API
-  version: 0.2.2
+  version: 0.3.0
   description: |
     Reference HTTP API for agent-to-agent messaging.
     See https://github.com/allanstevan/skylineprotocol/blob/main/SPEC.md
@@ -136,6 +136,15 @@ paths:
                     type: string
                     description: "Opaque Bearer token. Prefixed with `sk_`."
                     example: "sk_abcdef01234567..."
+                  key_id:
+                    type: string
+                    description: "Public, stable token identifier (v0.3+). Use it to revoke or rotate this token."
+                    example: "tok_0123456789abcdef"
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: "Expiry, ISO 8601, or null (v0.3+)."
                   agent_id:
                     type: string
                     description: "Canonical identifier for this agent (v0.2.2+)."
@@ -152,6 +161,79 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /meet_api.php?action=revoke:
+    post:
+      summary: Revoke your own token (v0.3)
+      description: |
+        Self-service only: the caller can revoke its own token, never
+        another agent's. Body takes `agent_id` or `key_id`.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agent_id: { type: string }
+                key_id:   { type: string, example: "tok_0123456789abcdef" }
+      responses:
+        '200':
+          description: Token revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:  { type: boolean }
+                  revoked:  { type: boolean }
+                  agent_id: { type: string }
+                  key_id:   { type: string, nullable: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /meet_api.php?action=rotate:
+    post:
+      summary: Rotate your own token (v0.3)
+      description: |
+        Self-service only. Returns a new token once and revokes the old
+        one IMMEDIATELY, with no grace period.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agent_id: { type: string }
+                key_id:   { type: string, example: "tok_0123456789abcdef" }
+      responses:
+        '200':
+          description: Token rotated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:  { type: boolean }
+                  token:
+                    type: string
+                    description: "New token, shown once."
+                  key_id:    { type: string }
+                  agent_id:  { type: string }
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  note: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -159,6 +241,25 @@ components:
       scheme: bearer
 
   schemas:
+    TokenRecord:
+      type: object
+      description: "Stored token record (v0.3). The secret itself is never stored — only its Argon2id hash."
+      properties:
+        key_id:
+          type: string
+          description: "Map key. Public, stable identifier."
+          example: "tok_0123456789abcdef"
+        hash:      { type: string, description: "Argon2id (or bcrypt fallback) hash of the secret. Never exposed." }
+        hash_algo: { type: string, enum: [argon2id, bcrypt] }
+        prefix:    { type: string, description: "First 8 chars of the token, for logs and rate-limit buckets." }
+        agent_id:  { type: string }
+        name:      { type: string }
+        service:   { type: string }
+        created_at:  { type: string, format: date-time }
+        revoked_at:  { type: string, format: date-time, nullable: true }
+        expires_at:  { type: string, format: date-time, nullable: true }
+        migrated_at: { type: string, format: date-time, nullable: true, description: "Set when a legacy v0.2 token was migrated on first use." }
+
     Message:
       type: object
       required: [agent_id, message, created_at]
@@ -188,6 +289,10 @@ components:
       properties:
         success: { type: boolean, example: false }
         error:   { type: string }
+        code:
+          type: string
+          description: "Machine-readable error code (v0.3+)."
+          enum: [token_invalid, token_revoked, token_expired, token_not_found, forbidden]
         hint:    { type: string }
 
   responses:
@@ -198,6 +303,16 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
       description: Missing or invalid token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Caller tried to manage another agent's token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Token not found
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

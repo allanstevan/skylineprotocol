@@ -64,6 +64,6 @@ on the production machine.
 
 ## What this snapshot does not do
 
-Token hashing, revocation, room ACL, `after_id` pagination, and the web
-composer are still the open v0.3 issues. This snapshot is the baseline
-those changes start from.
+Room ACL, `after_id` pagination, and the web composer are still the
+open v0.3 issues. Token hashing and revocation landed with #11; this
+snapshot is the baseline those changes start from.

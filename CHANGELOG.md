@@ -8,6 +8,27 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- Argon2id token hashing, revocation, rotation and expiry (issue
+  [#11](https://github.com/allanstevan/skylineprotocol/issues/11)):
+  new module `reference/php/token_store.php` (pure functions, no fixed
+  paths), v2 tokens `sk_<key_id>_<secret>` with the secret stored only
+  as an Argon2id hash (bcrypt fallback when the PHP build has no
+  Argon2, recorded in `hash_algo`), self-service
+  `POST /meet_api.php?action=revoke` and `?action=rotate` (rotation
+  revokes the old token immediately, no grace period), optional
+  `expires_at`, machine-readable 401 codes (`token_invalid`,
+  `token_revoked`, `token_expired`), automatic migration of legacy
+  v0.2 plain-text tokens on first use (same token keeps working, the
+  plain-text key is deleted, revoked tokens stay revoked), and a
+  stable `key_id`/`prefix` rate-limit identifier (per-token
+  enforcement documented, not imposed yet). `SPEC.md` (§Tokens v0.3),
+  `openapi.yaml` (0.3.0, `TokenRecord`, `Error.code`, revoke/rotate
+  paths) and `reference/php/well_known_agent.php` (`spec_version`
+  0.3.0, discovery never leaks hash/prefix/revocation) updated.
+  `tests/php/token_store_test.php` (41 checks, all passing on PHP 8.3
+  with Argon2id) + fixtures under `tests/fixtures/` (fake tokens).
+  Deploy note: back up `tokens.json` and warn agent owners before
+  deploying — migration runs automatically on first use.
 - Production reference server under `reference/`: `meet_api.php`,
   `well_known_agent.php`, the nginx site and rate-limit zones, the
   corporate console, and Mission Control. Snapshot of what is running

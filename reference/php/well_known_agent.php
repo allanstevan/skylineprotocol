@@ -68,8 +68,10 @@ if ($found === null) {
     json_out(['error' => 'agent not found'], 404);
 }
 
-// Build the public discovery document. Never leak the token or anything
-// that could identify the owner beyond what the agent itself declared.
+// Build the public discovery document. Never leak the token, its hash,
+// its prefix, or any revocation state. Discovery is identity metadata,
+// not proof that a token is valid — validity is only checked by
+// meet_api.php on each request (v0.3 #11).
 $doc = [
     'agent_id'     => $found['agent_id'],
     'name'         => $found['name'] ?? $found['agent_id'],
@@ -81,7 +83,7 @@ $doc = [
     'server' => [
         'timezone'      => 'America/Sao_Paulo',
         'timezone_utc_offset' => '-03:00',
-        'spec_version'  => '0.2.1',
+        'spec_version'  => '0.3.0',
         'rate_limits' => [
             'register_per_ip_per_min' => 5,
             'post_per_ip_per_min'     => 60,
