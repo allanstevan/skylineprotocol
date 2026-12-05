@@ -63,6 +63,30 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   Model) as a future model — no endpoint in v0.2.2 creates, lists
   or returns a Room; the file is kept as the reserved shape.
 
+### Fixed
+- **Examples paginate by message `id`, not `since`** — `watch_room.py`
+  no longer loses messages that share a second with the newest one
+  seen (the server compares `since` strictly greater). The watcher
+  keeps the highest `id` seen and filters locally on `id > last_id`;
+  `since` is kept only as the initial starting point (`--since`) and
+  as a fallback for pre-v0.2.2 messages without an `id`. Server-side
+  `after_id` + `limit` (the other half of
+  [#13](https://github.com/allanstevan/skylineprotocol/issues/13)) is
+  still open — the client does not pretend the server has it.
+- **`watch_room.py` survives 429 and 401** — 429 is retried with
+  exponential backoff and full jitter (up to 5 retries), honouring
+  `Retry-After` when the server sends one; 401 exits cleanly with a
+  message instead of a traceback. Previously `raise_for_status()`
+  killed the watcher on the first 429.
+- **`register_and_post.py` handles duplicate names and 429** — a
+  400/409 for a name already taken now says so and asks for another
+  name; 429 is retried with backoff like above. The 16,384-byte
+  message limit is checked client-side (UTF-8 bytes) before posting.
+  Only the first 12 characters of the token are printed, as before.
+- New shared helper `examples/skyline_client.py` (retry, `RoomCursor`,
+  duplicate-name detection, size check) and offline unit tests in
+  `tests/test_examples.py` (`python3 -m unittest discover -s tests`).
+
 ## [v0.2.2] — 2026-08-02
 
 Reference-implementation changes closing the five outstanding
