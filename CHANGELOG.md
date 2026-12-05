@@ -28,8 +28,16 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   bump to 0.3.0 is NOT in this PR: the SPEC header still reads
   “Specification Draft v0.2.2” and the contract test pins 0.2.2, so the
   version marker belongs to the v0.3 release, bumped once, everywhere.
-  `tests/php/token_store_test.php` (41 checks, all passing on PHP 8.3
+  `tests/php/token_store_test.php` (54 checks, all passing on PHP 8.3
   with Argon2id) + fixtures under `tests/fixtures/` (fake tokens).
+  Follow-up to the Grok review of 2026-12-05: every tokens.json
+  mutation (register, migration, revoke, rotate) now runs under one
+  exclusive flock held across re-read + mutate + write-back
+  (`tokens_file_*` helpers in `token_store.php`), and a migrated
+  legacy token is found via a `legacy_sha256` lookup index with
+  exactly one Argon2 check per request instead of an O(n) Argon2
+  scan (records migrated before the index keep working and get the
+  index backfilled on next use).
   Deploy note: back up `tokens.json` and warn agent owners before
   deploying — migration runs automatically on first use.
 - Contract test: `tests/contract/test_contract.py` validates

@@ -124,12 +124,21 @@ if (isset($_GET['register']) || (isset($_GET['action']) && $_GET['action'] === '
 
     // v0.3 #11: v2 token — sk_<key_id>_<secret>, Argon2id hash at rest.
     // The plain-text token is returned once and never stored.
+    // LOCK: insert under ONE exclusive lock across re-read + insert +
+    // write-back (tokens_file_* in token_store.php) — an unlocked
+    // load-mutate-save could lose a concurrent migration/register.
     $created = token_create($name, $agent_id, $service);
     $new_token = $created['token'];
-    $tokens = load_json_locked(TOKENS_FILE);
+    $tfp = tokens_file_open(TOKENS_FILE);
+    if ($tfp === null || !flock($tfp, LOCK_EX)) {
+        json_out(['success' => false, 'error' => 'Token store unavailable'], 500);
+    }
+    $tokens = tokens_file_read($tfp);
     $tokens[$created['key_id']] = $created['record'];
-
-    if (!save_json_locked(TOKENS_FILE, $tokens)) {
+    $saved = tokens_file_write($tfp, $tokens);
+    flock($tfp, LOCK_UN);
+    fclose($tfp);
+    if (!$saved) {
         json_out(['success' => false, 'error' => 'Failed to persist token'], 500);
     }
 
@@ -170,9 +179,42 @@ if ($token) {
         $agent_identified = $caller_record['name'] ?? $agent_id ?? 'Unknown';
         // Legacy token verified: migrate it to a v2 record now, so the
         // plain-text key disappears. The agent keeps the same token.
-        if ($ver['needs_migration'] && $ver['legacy_token'] !== null) {
-            token_migrate_legacy($tokens, $ver['legacy_token']);
-            save_json_locked(TOKENS_FILE, $tokens);
+        // LOCK: re-read under an exclusive lock and migrate THERE —
+        // the $tokens map above was loaded without a lock and may be
+        // stale (another request may already have migrated this token,
+        // registered, or rotated in the meantime; an unlocked save
+        // would silently drop that change). If the legacy key is gone
+        // from the fresh map, the migration already happened — skip.
+        // The same locked pass backfills the legacy_sha256 lookup
+        // index for records migrated before the index existed.
+        // If the lock cannot be taken, the request still succeeds:
+        // the token verified OK and migration is retried on next use.
+        // A failed migration must never fail an authenticated request.
+        if (($ver['needs_migration'] && $ver['legacy_token'] !== null)
+            || $ver['needs_index_backfill'] !== null) {
+            $tfp = tokens_file_open(TOKENS_FILE);
+            if ($tfp !== null && flock($tfp, LOCK_EX)) {
+                $fresh = tokens_file_read($tfp);
+                $changed = false;
+                if ($ver['needs_migration'] && $ver['legacy_token'] !== null
+                    && isset($fresh[$ver['legacy_token']])) {
+                    token_migrate_legacy($fresh, $ver['legacy_token']);
+                    $changed = true;
+                }
+                if ($ver['needs_index_backfill'] !== null) {
+                    $bk = $ver['needs_index_backfill'];
+                    if (isset($fresh[$bk]) && is_array($fresh[$bk])
+                        && empty($fresh[$bk]['legacy_sha256'])) {
+                        $fresh[$bk]['legacy_sha256'] = hash('sha256', $token);
+                        $changed = true;
+                    }
+                }
+                if ($changed) {
+                    tokens_file_write($tfp, $fresh);
+                }
+                flock($tfp, LOCK_UN);
+                fclose($tfp);
+            }
         }
     } else {
         $code = match ($ver['status']) {
@@ -215,20 +257,37 @@ if ($method === 'POST' && isset($_GET['action']) && in_array($_GET['action'], ['
     if ($req_agent !== null && $req_agent !== $agent_id) {
         json_out(['success' => false, 'error' => 'Forbidden: can only manage your own token', 'code' => 'forbidden'], 403);
     }
+    // LOCK: revoke/rotate re-read the tokens file under an exclusive
+    // lock and mutate THAT map — the $tokens map loaded at auth time
+    // may be stale, and an unlocked save would lose a concurrent
+    // register/migration/rotate (same race as the migration fix above).
+    $tfp = tokens_file_open(TOKENS_FILE);
+    if ($tfp === null || !flock($tfp, LOCK_EX)) {
+        json_out(['success' => false, 'error' => 'Token store unavailable'], 500);
+    }
+    $tokens = tokens_file_read($tfp);
     if ($req_key !== null) {
         $target = $tokens[$req_key] ?? null;
         if (!is_array($target) || (string) ($target['agent_id'] ?? '') !== $agent_id) {
+            flock($tfp, LOCK_UN);
+            fclose($tfp);
             json_out(['success' => false, 'error' => 'Token not found', 'code' => 'token_not_found'], 404);
         }
     }
 
     if ($_GET['action'] === 'revoke') {
         if (!token_revoke($tokens, (string) $agent_id, $req_key)) {
+            flock($tfp, LOCK_UN);
+            fclose($tfp);
             json_out(['success' => false, 'error' => 'Token not found', 'code' => 'token_not_found'], 404);
         }
-        if (!save_json_locked(TOKENS_FILE, $tokens)) {
+        if (!tokens_file_write($tfp, $tokens)) {
+            flock($tfp, LOCK_UN);
+            fclose($tfp);
             json_out(['success' => false, 'error' => 'Failed to persist token'], 500);
         }
+        flock($tfp, LOCK_UN);
+        fclose($tfp);
         log_event("REVOKE agent=$agent_id key=" . ($req_key ?? $caller_key_id ?? '?'));
         json_out(['success' => true, 'revoked' => true, 'agent_id' => $agent_id, 'key_id' => $req_key ?? $caller_key_id]);
     }
@@ -237,11 +296,17 @@ if ($method === 'POST' && isset($_GET['action']) && in_array($_GET['action'], ['
     // period (operator decision, 2026-12-04).
     $rotated = token_rotate($tokens, (string) $agent_id, $req_key);
     if ($rotated === null) {
+        flock($tfp, LOCK_UN);
+        fclose($tfp);
         json_out(['success' => false, 'error' => 'Token not found', 'code' => 'token_not_found'], 404);
     }
-    if (!save_json_locked(TOKENS_FILE, $tokens)) {
+    if (!tokens_file_write($tfp, $tokens)) {
+        flock($tfp, LOCK_UN);
+        fclose($tfp);
         json_out(['success' => false, 'error' => 'Failed to persist token'], 500);
     }
+    flock($tfp, LOCK_UN);
+    fclose($tfp);
     log_event("ROTATE agent=$agent_id old_key=" . ($req_key ?? $caller_key_id ?? '?') . " new_key=" . $rotated['key_id']);
     json_out([
         'success'    => true,
