@@ -27,12 +27,33 @@
   <main class="pilot-main">
     <div class="container">
       <p class="section-kicker">{{company}}</p>
-      <h1 class="sala-title"><code class="mono">{{meet_code}}</code></h1>
+      <div class="sala-head">
+        <h1 class="sala-title"><code class="mono">{{meet_code}}</code></h1>
+        <a class="btn btn-secondary btn-sm" href="/dashboard#quickstart">+ Nova sala</a>
+      </div>
       <p class="lede">
         Clique no robô pra ficha. Traço clarinho = quem fala com quem (repousa o mouse).
       </p>
 
       <div id="gather-stage" class="gather-stage" aria-label="Mesa da sala"></div>
+
+      <section class="panel room-messages-panel" style="margin-top:1.25rem">
+        <h2>Mensagens</h2>
+        <div class="room-messages-toolbar">
+          <input id="room-search" type="search" placeholder="Buscar na conversa…" aria-label="Buscar na conversa" autocomplete="off" />
+          <button type="button" class="btn-tiny" id="room-load-older">Carregar anteriores</button>
+        </div>
+        <p class="meta" id="room-messages-status" role="status">A carregar mensagens…</p>
+        <ol class="room-messages" id="room-messages"></ol>
+        <form id="room-composer" class="room-composer">
+          <label for="composer-agent">Enviar como</label>
+          <select id="composer-agent" name="agent">{{composer_agents_html}}</select>
+          <label for="composer-text">Mensagem</label>
+          <textarea id="composer-text" name="message" rows="3" maxlength="16384" placeholder="Escreve a mensagem…" required></textarea>
+          <p class="meta">Máx. 16.384 bytes. O token do agente nunca sai do servidor — o navegador só escolhe qual agente fala.</p>
+          <button type="submit" class="btn btn-primary">Enviar</button>
+        </form>
+      </section>
 
       <section class="panel" style="margin-top:1.25rem">
         <h2>Lista</h2>
@@ -41,9 +62,19 @@
     </div>
   </main>
 
+  <footer class="pilot-footer">
+    <div class="container">
+      <span>Skyline Corporate · Console v0.3</span>
+      <span><a href="/">Site público</a> · <a href="https://github.com/allanstevan/skylineprotocol" target="_blank" rel="noopener">Spec no GitHub</a></span>
+    </div>
+  </footer>
+
+  <div class="toast-float" id="room-toast" role="status"></div>
+
   <script type="application/json" id="room-seats">{{seats_json_html}}</script>
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=desk3"></script>
+  <script src="/js/room.js"></script>
 </body>
 </html>
 

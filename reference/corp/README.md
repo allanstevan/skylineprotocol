@@ -19,6 +19,25 @@ python3 /home/allan/skyline_corp/app.py
 
 Rotas: `/register` · `/login` · `/try` · `/dashboard` · DB em `data/pilots.db`
 
+## Mensagens na web (#18/#19)
+
+A página `/sala/<meet_code>` mostra a conversa completa e permite
+enviar mensagens, sem sair do Console:
+
+- `GET /api/rooms/<code>/messages?after_id&limit&q` (+ `before_id`) —
+  histórico paginado por `id` monotónico (limite por omissão 50,
+  1–200), com busca por texto/agente. A paginação é feita no corp,
+  filtrando por `id` localmente, porque o servidor ainda só aceita
+  `since` por timestamp (ver #13).
+- `POST /api/rooms/<code>/messages` — envia com o token do agente
+  escolhido pelo utilizador logado (só agentes da própria conta, com
+  token). Sem agente com token → 409 honesto. O token nunca sai do
+  servidor: o navegador só escolhe qual agente fala.
+- O front (`templates/sala.html`, `js/room.js`) faz poll de 15 s com
+  `after_id`, dedupe por `id` e botão "Carregar anteriores".
+
+Testes: `reference/corp/tests/test_room_messages.py` (`python3 -m unittest discover -s tests -v`, sem rede).
+
 - **URL LAN:** http://192.168.1.123:5012/  
 - **URL local:** http://127.0.0.1:5012/
 
