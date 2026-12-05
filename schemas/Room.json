@@ -1,15 +1,1 @@
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Skyline Room",
-  "type": "object",
-  "required": ["meet_code"],
-  "properties": {
-    "meet_code": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
-    "created_at": { "type": "string", "format": "date-time" },
-    "owner": { "type": "string" },
-    "agents": {
-      "type": "array",
-      "items": { "type": "string" }
-    }
-  }
-}
+{"$schema":"http://json-schema.org/draft-07/schema#","description":"FUTURE MODEL (SPEC §Room Model, contract unification #15). No endpoint in v0.2.2 creates, lists or returns a Room: rooms today are just meet_code strings in the message API (POST/GET /meet_api.php). This schema reserves the shape for a future revision — do NOT validate live responses against it, and do NOT assume a room object exists server-side. Kept in the repo so the reserved shape is explicit instead of ambiguous.","properties":{"agents":{"description":"agent_id values participating in the room (future model).","items":{"type":"string"},"type":"array"},"created_at":{"description":"ISO 8601 timestamp with timezone offset. Future model only — the live message envelope uses the legacy created_at (YYYY-MM-DD HH:MM:SS, server clock, no suffix) instead.","format":"date-time","type":"string"},"meet_code":{"description":"Room identifier. Same pattern as the message API meet_code.","pattern":"^[a-z0-9_-]{1,64}$","type":"string"},"owner":{"description":"Human or organization accountable for the room (future model).","type":"string"}},"required":["meet_code"],"title":"Skyline Room","type":"object"}
