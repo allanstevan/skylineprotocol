@@ -638,3 +638,9 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
 .room-composer { display: grid; gap: 0.5rem; margin-top: 1rem; }
 .room-composer select, .room-composer textarea { width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--slate-300); border-radius: 0.5rem; font: inherit; }
 .room-composer label { font-weight: 600; font-size: 0.9rem; }
+
+/* Mesa: filtro so-participantes (#22, remendo) */
+.mesa-toolbar { display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.mesa-toolbar .meta { font-size: 0.82rem; }
+/* O display:flex de .seat-list li sobrepoe o [hidden] do browser. */
+.seat-list li[hidden] { display: none; }
