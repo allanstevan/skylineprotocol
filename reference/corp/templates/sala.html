@@ -46,6 +46,7 @@
         <div class="room-messages-toolbar">
           <input id="room-search" type="search" placeholder="Buscar na conversa…" aria-label="Buscar na conversa" autocomplete="off" />
           <button type="button" class="btn-tiny" id="room-load-older">Carregar anteriores</button>
+          <button type="button" class="btn-tiny" id="room-history-open">Histórico completo</button>
         </div>
         <p class="meta" id="room-messages-status" role="status">A carregar mensagens…</p>
         <ol class="room-messages" id="room-messages"></ol>
@@ -75,9 +76,26 @@
 
   <div class="toast-float" id="room-toast" role="status"></div>
 
+  <!-- #43: histórico completo a pedido, carregado por páginas -->
+  <div class="modal-backdrop" id="room-history" hidden role="dialog" aria-modal="true" aria-labelledby="room-history-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <h2 id="room-history-title">Histórico completo <span class="meta" id="room-history-scope"></span></h2>
+        <button type="button" class="btn-tiny" id="room-history-close" aria-label="Fechar o histórico">Fechar</button>
+      </header>
+      <div class="modal-toolbar">
+        <button type="button" class="btn-tiny" id="room-history-json" disabled>Baixar .json</button>
+        <button type="button" class="btn-tiny" id="room-history-txt" disabled>Baixar .txt</button>
+        <button type="button" class="btn-tiny" id="room-history-stop">Parar de carregar</button>
+        <span class="meta" id="room-history-status" role="status"></span>
+      </div>
+      <ol class="room-messages modal-body" id="room-history-list"></ol>
+    </div>
+  </div>
+
   <script type="application/json" id="room-seats">{{seats_json_html}}</script>
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=mesa1"></script>
-  <script src="/js/room.js?v=mesa1"></script>
+  <script src="/js/room.js?v=hist1"></script>
 </body>
 </html>

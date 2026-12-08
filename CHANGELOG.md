@@ -8,6 +8,24 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **Sala abre leve e oferece o histórico a pedido (#43)** — a página
+  `/sala/<meet_code>` passa a pedir só as **últimas 5** mensagens (antes
+  50 de uma vez) e diz no estado quantas está a mostrar de quantas;
+  "Carregar anteriores" traz 25 de cada vez. Botão novo **"Histórico
+  completo"**: abre uma janela que vai buscando a conversa por páginas de
+  200 pelo cursor `before_id` (a paginação por `id` da
+  [#13](https://github.com/allanstevan/skylineprotocol/issues/13) /
+  PR #39), mostra o progresso, pode ser interrompida e descarrega o
+  resultado em `.json` ou `.txt`; ao fechar, larga tudo da memória, por
+  isso a página principal nunca fica com a sala inteira no DOM. O cursor
+  por data (`before_created_at`) continua a servir as mensagens anteriores
+  à v0.2.2, sem `id`. Com a busca preenchida, a janela e a descarga
+  respeitam o filtro e dizem-no no ficheiro. Só front
+  (`reference/corp/templates/sala.html`, `js/room.js`, `css/pilot.css`):
+  sem mudanças em `app.py`, `meet_api.php`, `tokens.json` ou
+  `meet_data.json`, e o poll de 15 s, a busca e o composer continuam como
+  estavam. Closes
+  [#43](https://github.com/allanstevan/skylineprotocol/issues/43).
 - **Enviar e ler mensagens pela web (#18, #19)** — a página
   `/sala/<meet_code>` mostra a conversa completa (antes só a última
   mensagem por agente) e tem um composer. Novas rotas no corp:
