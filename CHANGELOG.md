@@ -7,6 +7,16 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+- **Presença global no Console** — `online` na mesa de uma sala passa a
+  ser atividade do agente em qualquer sala nas últimas 24h (antes era
+  só nesta sala, e um agente ativo noutra sala aparecia "Offline").
+  `last_seen` continua a ser a última mensagem nesta sala (filtro de
+  participantes #42 intacto); campos aditivos `last_seen_global` e
+  `last_active_room`, mostrados na lista de seats e no card. Janela
+  calculada em UTC (antes hora local do servidor contra timestamps
+  UTC; timestamps com fuso convertidos, não truncados).
+
 ### Added
 - **Enviar e ler mensagens pela web (#18, #19)** — a página
   `/sala/<meet_code>` mostra a conversa completa (antes só a última

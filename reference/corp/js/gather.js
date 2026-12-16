@@ -225,9 +225,18 @@
         '">' +
         (online ? "● Disponível" : "○ Offline") +
         "</p><dl>" +
-        "<dt>Quando</dt><dd>" +
+        "<dt>Quando (nesta sala)</dt><dd>" +
         esc(person.last_seen || "—") +
         "</dd>" +
+        (person.last_active_room &&
+        person.last_seen_global &&
+        person.last_seen_global !== person.last_seen
+          ? "<dt>Ativa em</dt><dd>" +
+            esc(person.last_active_room) +
+            ": " +
+            esc(person.last_seen_global) +
+            "</dd>"
+          : "") +
         "<dt>Última mensagem</dt><dd class=\"gather-card-msg\">" +
         esc(body) +
         "</dd>" +
