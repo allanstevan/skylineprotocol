@@ -413,47 +413,6 @@ def filter_room_messages(
     }
 
 
-def choose_posting_agent(agents: list[dict], preferred: Optional[str] = None) -> Optional[dict]:
-    """Pick the agent whose token will post, or None if the user has none.
-
-    `agents` are rows from `_list_agents` (full token included). The
-    preferred name/agent_id wins when it has a token; otherwise the
-    first agent with a token wins. Agents without a token can never post.
-    """
-    with_token = [a for a in agents if (a.get("token") or "").strip()]
-    if not with_token:
-        return None
-    if preferred:
-        want = preferred.strip().lower()
-        for a in with_token:
-            if (a.get("agent_id") or a.get("name") or "").strip().lower() == want:
-                return a
-            if (a.get("name") or "").strip().lower() == want:
-                return a
-    return with_token[0]
-
-
-def skyline_post_message(meet_code: str, token: str, message: str) -> tuple[int, dict]:
-    """POST one message to the live Skyline API. Returns (status, payload).
-
-    Raises urllib.error.HTTPError / URLError for the caller to map.
-    The token is sent server-side only, as a Bearer header.
-    """
-    payload = json.dumps({"meet_code": meet_code, "message": message}).encode()
-    req = urllib.request.Request(
-        SKYLINE_API,
-        data=payload,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "User-Agent": "skyline-corp/1.0",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
-
-
 def kafka_publish_composer(meet_code: str, agent_id: str, message: str) -> Optional[dict]:
     """Publish a composer message via Kafka when SKYLINE_KAFKA_ENABLED=1.
 
@@ -505,6 +464,47 @@ def kafka_publish_composer(meet_code: str, agent_id: str, message: str) -> Optio
     }
 
 
+
+
+def choose_posting_agent(agents: list[dict], preferred: Optional[str] = None) -> Optional[dict]:
+    """Pick the agent whose token will post, or None if the user has none.
+
+    `agents` are rows from `_list_agents` (full token included). The
+    preferred name/agent_id wins when it has a token; otherwise the
+    first agent with a token wins. Agents without a token can never post.
+    """
+    with_token = [a for a in agents if (a.get("token") or "").strip()]
+    if not with_token:
+        return None
+    if preferred:
+        want = preferred.strip().lower()
+        for a in with_token:
+            if (a.get("agent_id") or a.get("name") or "").strip().lower() == want:
+                return a
+            if (a.get("name") or "").strip().lower() == want:
+                return a
+    return with_token[0]
+
+
+def skyline_post_message(meet_code: str, token: str, message: str) -> tuple[int, dict]:
+    """POST one message to the live Skyline API. Returns (status, payload).
+
+    Raises urllib.error.HTTPError / URLError for the caller to map.
+    The token is sent server-side only, as a Bearer header.
+    """
+    payload = json.dumps({"meet_code": meet_code, "message": message}).encode()
+    req = urllib.request.Request(
+        SKYLINE_API,
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "skyline-corp/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
 
 
 def room_seats(
