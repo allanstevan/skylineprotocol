@@ -4,8 +4,10 @@
  * mensagens anteriores", search and a composer. The first load asks
  * for only the NEWEST 10 messages (no cursor) so a busy room opens
  * light, on today's talk, without dumping the whole history into
- * the DOM or landing the scroll at the bottom of a huge page; the
- * button above the list loads 25 older messages at a time.
+ * the DOM. Order is NEWEST FIRST (Allan, 16/12: opening a room must
+ * show today's message, not day one): the latest 10 render newest
+ * at the top, "Carregar mais" appends 25 OLDER messages below, and
+ * polling prepends brand-new messages at the top.
  * "Carregar anteriores" walks back with before_id and the poll walks
  * forward with after_id. Polls every 15 s with after_id,
  * so two messages in the same second are never lost (the server's
@@ -181,6 +183,15 @@
     var kind = String(m.sender_kind || m.kind || m.role || "").toLowerCase();
     return kind === "human" || kind === "user" || kind === "person";
   }
+  /* Newest first: server pages arrive ascending; display descending
+   * by id (legacy messages without id fall back to timestamp). */
+  function newestFirst(messages) {
+    return (messages || []).slice().sort(function (a, b) {
+      var ia = messageId(a), ib = messageId(b);
+      if (ia !== null && ib !== null) return ib - ia;
+      return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    });
+  }
   function renderMessage(m) {
     var li = document.createElement("li");
     var name = m.agent_id || m.agent || "?";
@@ -204,8 +215,8 @@
       "</p></div>";
     return li;
   }
-  function nearBottom() {
-    return window.innerHeight + window.scrollY >= document.body.scrollHeight - 240;
+  function nearTop() {
+    return window.scrollY <= 240;
   }
 
   function setStatus(text) {
@@ -265,7 +276,7 @@
         olderAt = null;
         shownCount = 0;
         totalCount = data.total || 0;
-        (data.messages || []).forEach(function (m) {
+        newestFirst(data.messages).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
@@ -295,11 +306,12 @@
     if (loading) return;
     var params = { q: query };
     if (maxId !== null) params.after_id = maxId;
-    var stick = nearBottom();
+    var stick = nearTop();
     fetchMessages(params, POLL_LIMIT)
       .then(function (data) {
         var added = 0;
-        (data.messages || []).forEach(function (m) {
+        var frag = document.createDocumentFragment();
+        newestFirst(data.messages).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
@@ -309,15 +321,17 @@
             olderId = id;
             olderAt = m.created_at || null;
           }
-          list.appendChild(renderMessage(m));
+          frag.appendChild(renderMessage(m));
           added += 1;
         });
+        /* Newest first: brand-new messages enter at the TOP. */
+        if (added) list.insertBefore(frag, list.firstChild);
         if (added) {
           shownCount += added;
           totalCount = data.total || totalCount + added;
           updateLoadOlder();
           updateStatus();
-          if (stick) window.scrollTo(0, document.body.scrollHeight);
+          if (stick) window.scrollTo(0, 0);
         }
       })
       .catch(function () {
@@ -336,23 +350,20 @@
     } else {
       cursor.before_created_at = olderAt;
     }
-    var beforeHeight = document.body.scrollHeight;
-    var beforeY = window.scrollY;
     fetchMessages(cursor, OLDER_LIMIT)
       .then(function (data) {
         var frag = document.createDocumentFragment();
         var added = 0;
-        (data.messages || []).forEach(function (m) {
+        newestFirst(data.messages).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
           frag.appendChild(renderMessage(m));
           added += 1;
         });
-        list.insertBefore(frag, list.firstChild);
-        /* Prepending must not move the reading point: compensate the
-         * scroll by exactly the height the older page added above. */
-        window.scrollTo(0, beforeY + (document.body.scrollHeight - beforeHeight));
+        /* Newest first: the older page goes BELOW, so the reading
+         * point does not move at all. */
+        list.appendChild(frag);
         if (added) {
           shownCount += added;
           totalCount = data.total || totalCount;
@@ -377,14 +388,14 @@
 
   function updateLoadOlder() {
     if (!loadOlderBtn) return;
-    /* The button only exists when there IS an older page: opening a
-     * room shows the latest messages and, above them, this button. */
+    /* The button only exists when there IS an older page; it sits
+     * below the list, where the older messages will appear. */
     loadOlderBtn.hidden = !hasMoreOlder;
     loadOlderBtn.disabled = loading || !hasMoreOlder;
     var remaining = Math.max(0, totalCount - shownCount);
     loadOlderBtn.textContent = loading
       ? "A carregar mensagens anteriores…"
-      : "Carregar mensagens anteriores" +
+      : "Carregar mais mensagens anteriores" +
         (remaining ? " (restam " + remaining + ")" : "");
   }
 

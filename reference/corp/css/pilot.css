@@ -664,6 +664,6 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
   .room-bubble { max-width: calc(100vw - 5.5rem); }
 }
 
-/* Paginacao Mensagens: botao largo acima da lista, so quando ha anteriores. */
-.room-load-older { display: block; width: 100%; max-width: 100%; box-sizing: border-box; margin: 0 0 0.75rem; padding: 0.65rem 1rem; text-align: center; }
+/* Paginacao Mensagens: botao largo abaixo da lista (antigas entram embaixo), so quando ha anteriores. */
+.room-load-older { display: block; width: 100%; max-width: 100%; box-sizing: border-box; margin: 0.75rem 0 0; padding: 0.65rem 1rem; text-align: center; }
 .room-load-older[hidden] { display: none; }
