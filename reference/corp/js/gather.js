@@ -202,7 +202,37 @@
       svg.appendChild(g);
     });
 
-    const card = document.createElement("aside");
+  /* Horario do Console em BRT (America/Sao_Paulo). O servidor manda
+   * *_brt ja convertido (zoneinfo); este fallback so entra se o campo
+   * faltar (cache antigo). Timestamp naive guardado e UTC. */
+  function fmtBrt(raw, brt) {
+    if (brt) return brt;
+    if (!raw) return "";
+    var s = String(raw).trim();
+    var iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
+      ? s.replace(" ", "T") + "Z"
+      : s;
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return s;
+    try {
+      return (
+        new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "America/Sao_Paulo",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).format(d) + " BRT"
+      );
+    } catch (e) {
+      return s;
+    }
+  }
+
+  const card = document.createElement("aside");
     card.className = "gather-card";
     card.hidden = true;
     const closeCard = () => {
@@ -226,7 +256,7 @@
         (online ? "● Disponível" : "○ Offline") +
         "</p><dl>" +
         "<dt>Quando (nesta sala)</dt><dd>" +
-        esc(person.last_seen || "—") +
+        esc(fmtBrt(person.last_seen, person.last_seen_brt) || "—") +
         "</dd>" +
         (person.last_active_room &&
         person.last_seen_global &&
@@ -234,7 +264,7 @@
           ? "<dt>Ativa em</dt><dd>" +
             esc(person.last_active_room) +
             ": " +
-            esc(person.last_seen_global) +
+            esc(fmtBrt(person.last_seen_global, person.last_seen_global_brt)) +
             "</dd>"
           : "") +
         "<dt>Última mensagem</dt><dd class=\"gather-card-msg\">" +

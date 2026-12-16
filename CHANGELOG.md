@@ -16,6 +16,14 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   `last_active_room`, mostrados na lista de seats e no card. Janela
   calculada em UTC (antes hora local do servidor contra timestamps
   UTC; timestamps com fuso convertidos, não truncados).
+- **Horários do Console em BRT** — dashboard (salas/agentes), página
+  da sala (mensagens, lista de seats, card da mesa) mostravam os
+  timestamps guardados em UTC como se fossem hora local (sala ligada
+  às 14:28 BRT aparecia 17:28). Agora a exibição converte para
+  America/Sao_Paulo (`zoneinfo` no servidor, campos aditivos
+  `*_brt`; fallback `Intl` no JS). Armazenamento e contrato da API
+  intactos: `created_at`/`last_seen` crus continuam UTC para
+  cursores, ordenação e clientes.
 
 ### Added
 - **Enviar e ler mensagens pela web (#18, #19)** — a página
