@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/corp.css" />
-  <link rel="stylesheet" href="/css/pilot.css?v=visao1" />
+  <link rel="stylesheet" href="/css/pilot.css?v=pag1" />
   <link rel="stylesheet" href="/css/gather.css?v=desk3" />
 </head>
 <body class="pilot-page" data-mode="sala" data-meet-code="{{meet_code}}">
@@ -56,9 +56,9 @@
         <h2>Mensagens</h2>
         <div class="room-messages-toolbar">
           <input id="room-search" type="search" placeholder="Buscar na conversa…" aria-label="Buscar na conversa" autocomplete="off" />
-          <button type="button" class="btn-tiny" id="room-load-older">Carregar anteriores</button>
         </div>
         <p class="meta" id="room-messages-status" role="status">A carregar mensagens…</p>
+        <button type="button" class="btn-tiny room-load-older" id="room-load-older" hidden>Carregar mensagens anteriores</button>
         <ol class="room-messages" id="room-messages"></ol>
         <form id="room-composer" class="room-composer">
           <label for="composer-agent">Enviar como</label>
@@ -91,6 +91,6 @@
   <script type="application/json" id="room-seats">{{seats_json_html}}</script>
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=brt1"></script>
-  <script src="/js/room.js?v=visao1"></script>
+  <script src="/js/room.js?v=pag1"></script>
 </body>
 </html>

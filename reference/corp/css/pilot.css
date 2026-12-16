@@ -663,3 +663,7 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
   .room-avatar { flex-basis: 2rem; width: 2rem; height: 2rem; }
   .room-bubble { max-width: calc(100vw - 5.5rem); }
 }
+
+/* Paginacao Mensagens: botao largo acima da lista, so quando ha anteriores. */
+.room-load-older { display: block; width: 100%; max-width: 100%; box-sizing: border-box; margin: 0 0 0.75rem; padding: 0.65rem 1rem; text-align: center; }
+.room-load-older[hidden] { display: none; }

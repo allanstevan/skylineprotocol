@@ -7,6 +7,18 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+- **Paginação da visão Mensagens** — a sala abria com as últimas 50
+  mensagens despejadas na página (scroll lá embaixo, carregamento
+  pesado em salas longas). Agora abre com as **últimas 10**, estado
+  "a mostrar as últimas X de Y", e o botão **"Carregar mensagens
+  anteriores (restam N)"** acima da lista traz **25 de cada vez**
+  pelo cursor `before_id`, preservando o ponto de leitura ao
+  prepend. O botão só aparece quando há mensagens anteriores.
+  Polling de 15s continua a acrescentar só as novas; busca,
+  composer e visão Mesa intactos. (Desenho alinhado à #43/PR #45,
+  implementado sobre a main atual com a visão Mensagens × Mesa.)
+
 ### Added
 - **Visão Mensagens × Mesa na sala** — a página da sala ganha o
   alternador [Mensagens | Mesa]: Mensagens (padrão, escolha lembrada
