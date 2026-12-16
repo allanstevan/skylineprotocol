@@ -644,3 +644,22 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
 .mesa-toolbar .meta { font-size: 0.82rem; }
 /* O display:flex de .seat-list li sobrepoe o [hidden] do browser. */
 .seat-list li[hidden] { display: none; }
+
+/* Visao Mensagens x Mesa */
+.view-toggle { display: inline-flex; gap: 0.25rem; padding: 0.25rem; margin: 0.5rem 0 1rem; border: 1px solid var(--slate-300); border-radius: 999px; background: #fff; max-width: 100%; }
+.view-toggle button { border: 0; background: transparent; padding: 0.5rem 1rem; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
+.view-toggle button[aria-pressed="true"] { background: #1d4ed8; color: #fff; }
+.view-toggle button:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+#view-mesa[hidden], #view-mensagens[hidden], #mesa-lista[hidden] { display: none; }
+.room-messages { gap: 0.9rem; }
+.room-message { display: flex; gap: 0.65rem; align-items: flex-start; border: 0; padding: 0; min-width: 0; }
+.room-avatar { flex: 0 0 2.4rem; width: 2.4rem; height: 2.4rem; border-radius: 0.8rem; display: grid; place-items: center; color: #fff; font-weight: 800; }
+.room-bubble { min-width: 0; max-width: 42rem; border: 1px solid var(--slate-200); border-radius: 1rem; border-top-left-radius: 0.35rem; padding: 0.7rem 0.95rem; background: #f8fafc; overflow-wrap: anywhere; }
+.room-message-human { flex-direction: row-reverse; }
+.room-message-human .room-bubble { background: #fff7ed; border-color: #fed7aa; border-radius: 1rem; border-top-right-radius: 0.35rem; }
+@media (max-width: 480px) {
+  .view-toggle { display: flex; width: 100%; }
+  .view-toggle button { flex: 1; padding: 0.55rem 0.5rem; }
+  .room-avatar { flex-basis: 2rem; width: 2rem; height: 2rem; }
+  .room-bubble { max-width: calc(100vw - 5.5rem); }
+}
