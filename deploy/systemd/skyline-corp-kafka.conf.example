@@ -1,0 +1,5 @@
+# Drop-in: /etc/systemd/system/skyline-corp.service.d/kafka.conf
+# Rollback: remover este ficheiro + daemon-reload + restart skyline-corp.
+[Service]
+Environment=SKYLINE_KAFKA_ENABLED=1
+EnvironmentFile=/home/allan/skyline_kafka/producer.env

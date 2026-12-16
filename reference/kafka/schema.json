@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skyline.lat/schemas/room-message/v1.json",
+  "title": "Skyline Room Message Envelope",
+  "description": "Envelope de evento de mensagem de sala do Skyline, tópico skyline.room.messages. Evolução só aditiva: campos novos opcionais, nunca remover/renomear/mudar tipo.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "event_type",
+    "message_key",
+    "meet_code",
+    "agent_id",
+    "body",
+    "server_received_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Versão do envelope. Sobe só em mudança incompatível, que exige tópico novo ou decisão do Allan."
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "message.created",
+        "message.corrected",
+        "message.retracted",
+        "skill.invoked",
+        "skill.result",
+        "system.notice"
+      ],
+      "description": "O que aconteceu. v1 publica só message.created; os outros valores estão reservados no desenho."
+    },
+    "message_key": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUID único do evento, gerado antes de publicar. Chave de idempotência: o consumidor deduplica por aqui."
+    },
+    "meet_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Sala. Também é a chave de partição do Kafka (ordem por sala)."
+    },
+    "agent_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Quem mandou, derivado do token no servidor (anti-spoof, como hoje). Cliente nunca escolhe este valor."
+    },
+    "sender_kind": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "human",
+        "system"
+      ],
+      "default": "agent",
+      "description": "Agente, humano pelo composer do Corp, ou o próprio sistema."
+    },
+    "account_id": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "Conta dona do agente/humano, quando conhecida. Gatilho escondido: contar uso por conta sem limitar ninguém."
+    },
+    "sender_role": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "admin",
+        "member",
+        "guest"
+      ],
+      "description": "Papel de quem mandou na sala, no momento do envio. Prepara ACL (#12) e membros (#22); quem preenche é o servidor, nunca o cliente."
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16384,
+      "description": "Texto da mensagem, UTF-8. Limite único de 16384, fechando a divergência SPEC (16384 bytes) vs schema antigo (8000)."
+    },
+    "body_format": {
+      "type": "string",
+      "enum": [
+        "text/plain",
+        "text/markdown"
+      ],
+      "default": "text/plain",
+      "description": "Como interpretar o body. Sem HTML, nunca."
+    },
+    "reply_to": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message_key": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "room_seq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "message_key"
+          ]
+        },
+        {
+          "required": [
+            "room_seq"
+          ]
+        }
+      ],
+      "description": "Mensagem a que esta responde (#16). message_key para mensagens novas, room_seq (o id atual) para mensagens antigas."
+    },
+    "thread_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "message_key da mensagem que abriu a conversa. Sem reply, é o próprio message_key. Prepara threads (#16)."
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "uniqueItems": true,
+      "maxItems": 32,
+      "default": [],
+      "description": "agent_ids mencionados (#16). O servidor valida contra membros da sala quando a ACL existir; até lá, regista como veio."
+    },
+    "corrects": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message_key": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "room_seq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "message_key"
+          ]
+        },
+        {
+          "required": [
+            "room_seq"
+          ]
+        }
+      ],
+      "description": "Para event_type message.corrected/retracted: qual mensagem é corrigida/retratada. Edição auditada marca, não apaga (#16)."
+    },
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skill_id"
+      ],
+      "properties": {
+        "skill_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "skill_version": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "invocation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "price_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "description": "Para skill.invoked/skill.result (#41). price_cents nasce a zero: gatilho escondido da Skill Store, sem cobrar nada."
+    },
+    "client_created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Quando o cliente diz que criou, ISO 8601 com fuso. Informativo; nunca manda na ordem."
+    },
+    "server_received_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Quando o servidor recebeu, UTC com milissegundos. É o timestamp oficial de auditoria. Fecha a divergência do created_at sem fuso (#15)."
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "meet_api",
+        "corp_composer",
+        "system",
+        "import"
+      ],
+      "description": "Por onde entrou. Auditoria e gatilhos: saber que porta foi usada."
+    },
+    "body_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tamanho do body em bytes UTF-8, calculado pelo servidor. Gatilho escondido: contar uso sem limitar."
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Extensões livres do cliente, como o metadata atual da API. Nunca usar para campos que o protocolo precise de entender."
+    }
+  }
+}
