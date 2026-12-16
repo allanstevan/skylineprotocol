@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlparse
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -143,6 +144,58 @@ def _utc_naive(ts: datetime) -> datetime:
 
 def _now_utc_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# Console display timezone. Storage and the API contract stay as they
+# are (meet timestamps are naive UTC; pilots.db rows are aware UTC
+# ISO); only what the Console SHOWS is converted, so Allan reads BRT
+# instead of doing UTC-3 in his head. ZoneInfo (not a hardcoded -3)
+# so historical DST dates convert correctly too.
+DISPLAY_TZ = ZoneInfo("America/Sao_Paulo")
+
+
+def format_brt(raw) -> Optional[str]:
+    """Display string in America/Sao_Paulo for a stored timestamp.
+
+    Accepts a datetime or a stored string. Naive values are UTC (the
+    meet_data convention); aware values convert from their own offset.
+    Returns "YYYY-MM-DD HH:MM:SS BRT". Empty input -> None; unparseable input is returned
+    unchanged so the UI shows what is stored instead of blanking it.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        ts = raw
+    else:
+        text = str(raw).strip()
+        if not text:
+            return None
+        ts = _parse_meet_ts(text)
+        if ts is None:
+            return text
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    local = ts.astimezone(DISPLAY_TZ)
+    # %Z is "-03" in some tzdata builds; Allan asked for BRT by name.
+    offset = local.utcoffset()
+    if offset == timedelta(hours=-3):
+        label = "BRT"
+    elif offset == timedelta(hours=-2):
+        label = "BRST"
+    else:
+        label = local.strftime("%z")
+    return local.strftime("%Y-%m-%d %H:%M:%S ") + label
+
+
+def _with_brt(row: dict, field: str = "created_at") -> dict:
+    """Copy of `row` with an additive `<field>_brt` display string.
+
+    The raw field is untouched: cursors, sorting and API clients keep
+    seeing the stored value; only the Console rendering uses *_brt.
+    """
+    out = dict(row)
+    out[field + "_brt"] = format_brt(row.get(field))
+    return out
 
 
 def load_meet_data() -> dict:
@@ -346,7 +399,9 @@ def filter_room_messages(
         has_older = after_id is not None and total > 0
         has_newer = asked_older and total > 0
     return {
-        "messages": page,
+        # Copies with additive created_at_brt for display; the stored
+        # dicts (and created_at itself) are never mutated.
+        "messages": [_with_brt(m) for m in page],
         "total": total,
         "count": len(page),
         "first_id": _message_id(page[0]) if page else None,
@@ -503,6 +558,8 @@ def room_seats(
                 "last_seen_global": (
                     g_ts.strftime("%Y-%m-%d %H:%M:%S") if g_ts else None
                 ),
+                "last_seen_brt": format_brt(ts),
+                "last_seen_global_brt": format_brt(g_ts),
                 "last_active_room": g_room,
                 "online": online,
                 "last_message": last_msg.get(aid) or "",
@@ -1039,7 +1096,7 @@ class App(BaseHTTPRequestHandler):
                     "SELECT id, meet_code, label, created_at FROM rooms WHERE user_id = ? ORDER BY id DESC",
                     (user_id,),
                 ).fetchall()
-                return [dict(r) for r in rows]
+                return [_with_brt(dict(r)) for r in rows]
             finally:
                 conn.close()
 
@@ -1072,6 +1129,7 @@ class App(BaseHTTPRequestHandler):
                     "has_token": bool(tok),
                     "discovery_url": a.get("discovery_url"),
                     "created_at": a["created_at"],
+                    "created_at_brt": format_brt(a["created_at"]),
                 }
             )
         return out
@@ -1090,7 +1148,7 @@ class App(BaseHTTPRequestHandler):
                 .replace("<", "&lt;")
                 .replace('"', "&quot;")
             )
-            created = (r["created_at"] or "")[:19].replace("T", " ")
+            created = format_brt(r.get("created_at")) or ""
             parts.append(
                 f'<li data-id="{r["id"]}">'
                 f'<div><a href="/sala/{code}" class="mono sala-link">{code}</a>'
@@ -1111,13 +1169,13 @@ class App(BaseHTTPRequestHandler):
         for s in seats:
             aid = self._escape(s["agent_id"])
             online = bool(s.get("online"))
-            last = self._escape(s.get("last_seen") or "sem mensagem")
+            last = self._escape(s.get("last_seen_brt") or s.get("last_seen") or "sem mensagem")
             active_room = s.get("last_active_room")
             active = ""
             if active_room and s.get("last_seen_global") != s.get("last_seen"):
                 active = (
                     f' · ativa em {self._escape(str(active_room))}: '
-                    f'{self._escape(s.get("last_seen_global") or "")}'
+                    f'{self._escape(s.get("last_seen_global_brt") or s.get("last_seen_global") or "")}'
                 )
             label = "online" if online else "offline"
             cls = "seat-online" if online else "seat-offline"
@@ -1379,7 +1437,7 @@ class App(BaseHTTPRequestHandler):
             )
             tok = a.get("token") or ""
             tok_disp = (("sk_…" + tok[-8:]) if tok.startswith("sk_") and len(tok) > 12 else (tok[:12] + "…")) if tok else "—"
-            created = (a["created_at"] or "")[:19].replace("T", " ")
+            created = format_brt(a.get("created_at")) or ""
             parts.append(
                 f'<li data-id="{a["id"]}">'
                 f"<div>"
@@ -1432,7 +1490,9 @@ class App(BaseHTTPRequestHandler):
             201,
             {
                 "success": True,
-                "room": {"id": rid, "meet_code": code, "label": label, "created_at": now_iso()},
+                "room": _with_brt(
+                    {"id": rid, "meet_code": code, "label": label, "created_at": now_iso()}
+                ),
             },
         )
 
