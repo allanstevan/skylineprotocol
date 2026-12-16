@@ -413,6 +413,59 @@ def filter_room_messages(
     }
 
 
+def kafka_publish_composer(meet_code: str, agent_id: str, message: str) -> Optional[dict]:
+    """Publish a composer message via Kafka when SKYLINE_KAFKA_ENABLED=1.
+
+    Returns {message_id, message_key, via, created_at} on success
+    (message_id may be None if the consumer has not written yet —
+    option A, #44), or None when the flag is off or publishing
+    failed, so the caller falls back to the direct API POST.
+    Lazy import: flag off never touches confluent-kafka/jsonschema.
+    Identity comes from the session-chosen agent, never the browser.
+    """
+    if os.environ.get("SKYLINE_KAFKA_ENABLED") != "1":
+        return None
+    try:
+        from kafka_layer.envelope import build_envelope
+        from kafka_layer.producer import KafkaProducer, ProducerUnavailable
+    except Exception:
+        return None
+    try:
+        env = build_envelope(
+            meet_code=meet_code,
+            agent_id=agent_id,
+            body=message,
+            source="corp_composer",
+            sender_kind="agent",
+        )
+        result = KafkaProducer().publish(env)
+    except Exception:
+        return None  # fallback: direct API POST, same as flag off
+    # Brief wait for the consumer write so the UI gets a message_id;
+    # not observing it is fine (202 semantics), never re-post.
+    deadline = time.monotonic() + float(
+        os.environ.get("SKYLINE_KAFKA_WAIT_MS", "8000")
+    ) / 1000.0
+    while time.monotonic() < deadline:
+        for m in load_room_messages(meet_code):
+            if m.get("message_key") == env["message_key"]:
+                return {
+                    "message_id": m.get("id"),
+                    "message_key": env["message_key"],
+                    "via": "kafka",
+                    "created_at": m.get("created_at"),
+                }
+        time.sleep(0.1)
+    return {
+        "message_id": None,
+        "message_key": result["message_key"],
+        "via": "kafka",
+        "created_at": None,
+    }
+
+
+
+
 def choose_posting_agent(agents: list[dict], preferred: Optional[str] = None) -> Optional[dict]:
     """Pick the agent whose token will post, or None if the user has none.
 
@@ -1289,6 +1342,22 @@ class App(BaseHTTPRequestHandler):
             )
             return
         token = agent.get("token") or ""
+        agent_id = agent.get("agent_id") or agent.get("name")
+        kafka_result = kafka_publish_composer(code, str(agent_id or ""), message)
+        if kafka_result is not None:
+            self._json(
+                201,
+                {
+                    "success": True,
+                    "message_id": kafka_result.get("message_id"),
+                    "message_key": kafka_result.get("message_key"),
+                    "via": "kafka",
+                    "agent_id": agent_id,
+                    "meet_code": code,
+                    "created_at": kafka_result.get("created_at"),
+                },
+            )
+            return
         try:
             status, data = skyline_post_message(code, token, message)
         except urllib.error.HTTPError as e:

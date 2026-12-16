@@ -21,3 +21,11 @@ reference/corp/data/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Kafka / deploy secrets (env files nunca no repo)
+*.env
+producer.env
+consumer.env
+schema-registry*.env
+api_shim_config.php
+*.seen_keys.jsonl

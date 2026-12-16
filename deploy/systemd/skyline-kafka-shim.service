@@ -1,0 +1,17 @@
+[Unit]
+Description=Skyline Kafka shim (meet_api.php -> Confluent, 127.0.0.1:5013)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=allan
+WorkingDirectory=/home/allan/skyline_kafka/kafka
+EnvironmentFile=/home/allan/skyline_kafka/producer.env
+EnvironmentFile=/home/allan/skyline_kafka/shim.env
+ExecStart=/home/allan/skyline_kafka/venv/bin/python shim.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

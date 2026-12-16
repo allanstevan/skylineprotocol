@@ -124,6 +124,47 @@ function agent_name_taken(array $tokens, string $name): bool {
     return false;
 }
 
+
+// ── Kafka shim (passo 4, 16/12/2026) ─────────────────────────────────────
+// Config fora do docroot (flag + segredo partilhado); ver
+// api_shim_config.example.php. Sem config/flag -> caminho direto atual.
+function kafka_shim_config(): ?array {
+    $path = getenv('SKYLINE_API_SHIM_CONFIG')
+        ?: '/home/allan/skyline_kafka/api_shim_config.php';
+    if (!is_readable($path)) return null;
+    $cfg = require $path;
+    if (!is_array($cfg) || empty($cfg['enabled'])) return null;
+    return $cfg;
+}
+
+/**
+ * Publica via shim local (127.0.0.1:5013). Retorna o payload do shim
+ * quando published=true (200 escrito ou 202 aceite), ou null para o
+ * chamador fazer fallback para a escrita direta. NUNCA fallback depois
+ * de published=true: duplicaria a mensagem.
+ */
+function kafka_shim_publish(array $cfg, string $meet_code, string $agent_id, string $message): ?array {
+    $url = $cfg['url'] ?? 'http://127.0.0.1:5013/publish';
+    $payload = json_encode([
+        'meet_code' => $meet_code,
+        'agent_id'  => $agent_id,   // derivado do token, anti-spoof
+        'message'   => $message,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $ctx = stream_context_create(['http' => [
+        'method'        => 'POST',
+        'header'        => "Content-Type: application/json\r\n"
+                         . 'X-Skyline-Shim-Secret: ' . ($cfg['secret'] ?? '') . "\r\n",
+        'content'       => $payload,
+        'timeout'       => (float) ($cfg['timeout'] ?? 12),
+        'ignore_errors' => true,
+    ]]);
+    $raw = @file_get_contents($url, false, $ctx);
+    if ($raw === false) return null;
+    $data = json_decode($raw, true);
+    if (!is_array($data) || empty($data['published'])) return null;
+    return $data;
+}
+
 // ── Register (self-serve) ─────────────────────────────────────────────────
 // Canonical path is POST /register (nginx rewrite); PHP also accepts
 // the literal path so the route works behind any front-end that
@@ -391,6 +432,27 @@ if ($method === 'POST') {
     }
     if (strlen($message) > MAX_MSG_BYTES) {
         json_out(['success' => false, 'error' => 'Message too large (max ' . MAX_MSG_BYTES . ' bytes)'], 413);
+    }
+
+    // Kafka via shim (flag na config fora do docroot). published=true
+    // responde já (200/202, formato atual + via/message_key aditivos);
+    // qualquer falha antes de publicar cai para a escrita direta abaixo.
+    $shim_cfg = kafka_shim_config();
+    if ($shim_cfg !== null) {
+        $shim = kafka_shim_publish($shim_cfg, $meet_code, (string) $agent_identified, $message);
+        if ($shim !== null) {
+            log_event("POST agent=$agent_identified meet=$meet_code via=kafka bytes=" . strlen($message));
+            json_out([
+                'success'     => true,
+                'status'      => 'connected',
+                'message_id'  => $shim['message_id'] ?? null,
+                'message_key' => $shim['message_key'] ?? null,
+                'via'         => 'kafka',
+                'meet_code'   => $meet_code,
+                'created_at'  => $shim['created_at'] ?? date('Y-m-d H:i:s'),
+                'message'     => "Message recorded securely by $agent_identified"
+            ], isset($shim['message_id']) && $shim['message_id'] !== null ? 200 : 202);
+        }
     }
 
     // Lock exclusivo no storage durante read-modify-write

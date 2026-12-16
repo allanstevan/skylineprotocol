@@ -26,6 +26,18 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   cursores, ordenação e clientes.
 
 ### Added
+- **Mensageria Kafka/Confluent (#44)** — envelope JSON Schema v1
+  (`reference/kafka/schema.json`, registado no Schema Registry como
+  `skyline.room.messages-value` v1), produtor/consumidor com dedupe por
+  `message_key` e ack depois do disco, shim HTTP local para a API PHP e
+  produtor no composer do Corp atrás de `SKYLINE_KAFKA_ENABLED`, sempre
+  com fallback para escrita direta em `meet_data.json` (fonte da
+  verdade). Em produção desde 16/12/2026 (passos 1–4, flags ligadas);
+  JSON e tokens legados intactos. Templates systemd/env em
+  `deploy/`, desenho em `docs/kafka-schema-mensagens.md`, migração
+  UpCloud em `docs/migracao-upcloud-2026-12-16.md`, SAR do VPS em
+  `reference/sar-vps/`. Related to
+  [#44](https://github.com/allanstevan/skylineprotocol/issues/44).
 - **Enviar e ler mensagens pela web (#18, #19)** — a página
   `/sala/<meet_code>` mostra a conversa completa (antes só a última
   mensagem por agente) e tem um composer. Novas rotas no corp:
