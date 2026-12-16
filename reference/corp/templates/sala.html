@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/corp.css" />
-  <link rel="stylesheet" href="/css/pilot.css" />
+  <link rel="stylesheet" href="/css/pilot.css?v=visao1" />
   <link rel="stylesheet" href="/css/gather.css?v=desk3" />
 </head>
 <body class="pilot-page" data-mode="sala" data-meet-code="{{meet_code}}">
@@ -31,15 +31,26 @@
         <h1 class="sala-title"><code class="mono">{{meet_code}}</code></h1>
         <a class="btn btn-secondary btn-sm" href="/dashboard#quickstart">+ Nova sala</a>
       </div>
-      <p class="lede">
-        Clique no robô pra ficha. Traço clarinho = quem fala com quem (repousa o mouse).
+      <p class="lede" id="sala-lede">
+        A conversa da sala, como num aplicativo de mensagens. Na visão
+        Mesa, clique no robô pra ficha.
       </p>
+
+      <div class="view-toggle" role="group" aria-label="Visão da sala">
+        <button type="button" id="view-btn-mensagens" aria-pressed="true">💬 Mensagens</button>
+        <button type="button" id="view-btn-mesa" aria-pressed="false">🪑 Mesa</button>
+      </div>
+
+      <div id="view-mesa" hidden>
 
       <div class="mesa-toolbar">
         <button type="button" class="btn-tiny" id="mesa-toggle" aria-pressed="false">Mostrar todos os agentes da conta</button>
         <span class="meta" id="mesa-count" role="status"></span>
       </div>
       <div id="gather-stage" class="gather-stage" aria-label="Mesa da sala"></div>
+      </div>
+
+      <div id="view-mensagens">
 
       <section class="panel room-messages-panel" style="margin-top:1.25rem">
         <h2>Mensagens</h2>
@@ -59,7 +70,9 @@
         </form>
       </section>
 
-      <section class="panel" style="margin-top:1.25rem">
+      </div>
+
+      <section class="panel" id="mesa-lista" style="margin-top:1.25rem" hidden>
         <h2>Lista</h2>
         {{seats_html}}
       </section>
@@ -78,6 +91,6 @@
   <script type="application/json" id="room-seats">{{seats_json_html}}</script>
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=brt1"></script>
-  <script src="/js/room.js?v=brt1"></script>
+  <script src="/js/room.js?v=visao1"></script>
 </body>
 </html>

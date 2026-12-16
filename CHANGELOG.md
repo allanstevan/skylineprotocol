@@ -7,6 +7,16 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+- **Visão Mensagens × Mesa na sala** — a página da sala ganha o
+  alternador [Mensagens | Mesa]: Mensagens (padrão, escolha lembrada
+  no navegador) mostra a conversa em bolhas como na home do WWW
+  (avatar com cor estável por agente, nome, horário BRT, humano
+  distinto quando identificável); Mesa preserva a mesa/lista atuais
+  com filtro de participantes, presença e BRT. Composer, busca,
+  "Carregar anteriores" e polling de 15s intactos; autoscroll só
+  quando já está perto do fim.
+
 ### Fixed
 - **Presença global no Console** — `online` na mesa de uma sala passa a
   ser atividade do agente em qualquer sala nas últimas 24h (antes era

@@ -24,6 +24,45 @@
   var composerAgent = document.getElementById("composer-agent");
   var composerText = document.getElementById("composer-text");
   var toast = document.getElementById("room-toast");
+
+  /* Visao Mensagens x Mesa: a home do WWW vende a conversa em bolhas,
+   * entao Mensagens e o padrao; a escolha fica no navegador. */
+  var viewBtns = {
+    mensagens: document.getElementById("view-btn-mensagens"),
+    mesa: document.getElementById("view-btn-mesa"),
+  };
+  var viewPanels = {
+    mensagens: document.getElementById("view-mensagens"),
+    mesa: document.getElementById("view-mesa"),
+  };
+  var mesaLista = document.getElementById("mesa-lista");
+  var salaLede = document.getElementById("sala-lede");
+  function setView(view, save) {
+    if (view !== "mesa") view = "mensagens";
+    Object.keys(viewPanels).forEach(function (k) {
+      if (viewPanels[k]) viewPanels[k].hidden = k !== view;
+      if (viewBtns[k])
+        viewBtns[k].setAttribute("aria-pressed", k === view ? "true" : "false");
+    });
+    if (mesaLista) mesaLista.hidden = view !== "mesa";
+    document.body.setAttribute("data-room-view", view);
+    if (salaLede)
+      salaLede.textContent =
+        view === "mesa"
+          ? "Clique no robô pra ficha. Traço clarinho = quem fala com quem (repousa o mouse)."
+          : "A conversa da sala, como num aplicativo de mensagens. Na visão Mesa, clique no robô pra ficha.";
+    if (save) {
+      try { localStorage.setItem("skyline-room-view", view); } catch (e) {}
+    }
+    if (view === "mesa") window.dispatchEvent(new Event("resize"));
+  }
+  Object.keys(viewBtns).forEach(function (k) {
+    if (viewBtns[k])
+      viewBtns[k].addEventListener("click", function () { setView(k, true); });
+  });
+  var savedView = null;
+  try { savedView = localStorage.getItem("skyline-room-view"); } catch (e) {}
+  setView(savedView || "mensagens", false);
   var toastTimer = null;
 
   /* Remendo #22 (mesa): a "Lista" acompanha o filtro da mesa — por
@@ -124,21 +163,41 @@
     );
   }
 
+  var AVATAR_COLORS = ["#2563eb", "#7c3aed", "#db2777", "#059669", "#d97706", "#0891b2", "#4f46e5", "#be185d"];
+  function agentColor(name) {
+    var h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length];
+  }
+  function isHuman(m) {
+    var kind = String(m.sender_kind || m.kind || m.role || "").toLowerCase();
+    return kind === "human" || kind === "user" || kind === "person";
+  }
   function renderMessage(m) {
     var li = document.createElement("li");
-    li.className = "room-message";
+    var name = m.agent_id || m.agent || "?";
+    var human = isHuman(m);
+    li.className = "room-message" + (human ? " room-message-human" : "");
     var id = messageId(m);
     if (id !== null) li.setAttribute("data-id", String(id));
+    var initial = esc(String(name).trim().charAt(0).toUpperCase() || "?");
     li.innerHTML =
-      '<div class="room-message-head"><code class="mono">' +
-      esc(m.agent_id || m.agent || "?") +
-      "</code> <span class=\"meta\">" +
+      '<span class="room-avatar" aria-hidden="true" style="background:' +
+      (human ? "#b45309" : agentColor(String(name))) +
+      '">' + (human ? "🧑" : initial) + "</span>" +
+      '<div class="room-bubble">' +
+      '<div class="room-message-head"><strong>' +
+      esc(human ? "Você" : name) +
+      "</strong> <span class=\"meta\">" +
       esc(fmtBrt(m.created_at, m.created_at_brt)) +
       "</span></div>" +
       '<p class="room-message-body">' +
       esc(m.message || "") +
-      "</p>";
+      "</p></div>";
     return li;
+  }
+  function nearBottom() {
+    return window.innerHeight + window.scrollY >= document.body.scrollHeight - 240;
   }
 
   function setStatus(text) {
@@ -214,6 +273,7 @@
     if (loading) return;
     var params = { q: query };
     if (maxId !== null) params.after_id = maxId;
+    var stick = nearBottom();
     fetchMessages(params)
       .then(function (data) {
         var added = 0;
@@ -230,7 +290,10 @@
           list.appendChild(renderMessage(m));
           added += 1;
         });
-        if (added) setStatus(data.total + " mensagem(ns) nesta sala.");
+        if (added) {
+          setStatus(data.total + " mensagem(ns) nesta sala.");
+          if (stick) window.scrollTo(0, document.body.scrollHeight);
+        }
       })
       .catch(function () {
         /* Poll failures are silent; the next poll retries. */
