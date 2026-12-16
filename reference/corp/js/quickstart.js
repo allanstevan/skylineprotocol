@@ -287,8 +287,34 @@
     panel.appendChild(hint);
   }
 
-  function fmtCreated(iso) {
-    return String(iso || "").slice(0, 19).replace("T", " ");
+/* Horario do Console em BRT (America/Sao_Paulo). O servidor manda
+   * *_brt ja convertido (zoneinfo); este fallback so entra se o campo
+   * faltar (cache antigo). Timestamp naive guardado e UTC. */
+  function fmtCreated(raw, brt) {
+    if (brt) return brt;
+    if (!raw) return "";
+    var s = String(raw).trim();
+    var iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
+      ? s.replace(" ", "T") + "Z"
+      : s;
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return s;
+    try {
+      return (
+        new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "America/Sao_Paulo",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).format(d) + " BRT"
+      );
+    } catch (e) {
+      return s;
+    }
   }
 
   function roomListItem(room) {
@@ -301,7 +327,7 @@
     a.textContent = room.meet_code;
     var meta = document.createElement("span");
     meta.className = "meta";
-    meta.textContent = fmtCreated(room.created_at) + " · abrir mesa";
+    meta.textContent = fmtCreated(room.created_at, room.created_at_brt) + " · abrir mesa";
     div.append(a, meta);
     var btn = document.createElement("button");
     btn.type = "button";
@@ -334,7 +360,7 @@
     var tokCode = document.createElement("code");
     tokCode.className = "mono tok-hint";
     tokCode.textContent = tokDisp;
-    meta.append(tokCode, document.createTextNode(" · " + fmtCreated(agent.created_at)));
+    meta.append(tokCode, document.createTextNode(" · " + fmtCreated(agent.created_at, agent.created_at_brt)));
     div.append(code, document.createTextNode(" "), pill, meta);
     var actions = document.createElement("div");
     actions.className = "row-actions";

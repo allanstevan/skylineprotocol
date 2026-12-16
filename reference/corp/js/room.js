@@ -72,6 +72,37 @@
       .replace(/"/g, "&quot;");
   }
 
+
+  /* Horario do Console em BRT (America/Sao_Paulo). O servidor manda
+   * *_brt ja convertido (zoneinfo); este fallback so entra se o campo
+   * faltar (cache antigo). Timestamp naive guardado e UTC. */
+  function fmtBrt(raw, brt) {
+    if (brt) return brt;
+    if (!raw) return "";
+    var s = String(raw).trim();
+    var iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
+      ? s.replace(" ", "T") + "Z"
+      : s;
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return s;
+    try {
+      return (
+        new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "America/Sao_Paulo",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).format(d) + " BRT"
+      );
+    } catch (e) {
+      return s;
+    }
+  }
+
   function messageId(m) {
     var id = parseInt(m.id, 10);
     return isNaN(id) ? null : id;
@@ -102,7 +133,7 @@
       '<div class="room-message-head"><code class="mono">' +
       esc(m.agent_id || m.agent || "?") +
       "</code> <span class=\"meta\">" +
-      esc(m.created_at || "") +
+      esc(fmtBrt(m.created_at, m.created_at_brt)) +
       "</span></div>" +
       '<p class="room-message-body">' +
       esc(m.message || "") +
