@@ -1,8 +1,13 @@
 /* Skyline Corporate — room messages (#18/#19).
  *
  * Full conversation view for /sala/<meet_code>: history, "Carregar
- * anteriores", search and a composer. The first load asks for the
- * NEWEST page (no cursor) so a busy room opens on today's talk;
+ * mensagens anteriores", search and a composer. The first load asks
+ * for only the NEWEST 10 messages (no cursor) so a busy room opens
+ * light, on today's talk, without dumping the whole history into
+ * the DOM. Order is NEWEST FIRST (Allan, 16/12: opening a room must
+ * show today's message, not day one): the latest 10 render newest
+ * at the top, "Carregar mais" appends 25 OLDER messages below, and
+ * polling prepends brand-new messages at the top.
  * "Carregar anteriores" walks back with before_id and the poll walks
  * forward with after_id. Polls every 15 s with after_id,
  * so two messages in the same second are never lost (the server's
@@ -91,6 +96,11 @@
   var olderAt = null;
   var hasMoreOlder = false;
   var loading = false;
+  var shownCount = 0;
+  var totalCount = 0;
+  var INITIAL_LIMIT = 10;
+  var OLDER_LIMIT = 25;
+  var POLL_LIMIT = 50;
   var query = "";
 
   function showToast(text) {
@@ -173,6 +183,15 @@
     var kind = String(m.sender_kind || m.kind || m.role || "").toLowerCase();
     return kind === "human" || kind === "user" || kind === "person";
   }
+  /* Newest first: server pages arrive ascending; display descending
+   * by id (legacy messages without id fall back to timestamp). */
+  function newestFirst(messages) {
+    return (messages || []).slice().sort(function (a, b) {
+      var ia = messageId(a), ib = messageId(b);
+      if (ia !== null && ib !== null) return ib - ia;
+      return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    });
+  }
   function renderMessage(m) {
     var li = document.createElement("li");
     var name = m.agent_id || m.agent || "?";
@@ -196,17 +215,31 @@
       "</p></div>";
     return li;
   }
-  function nearBottom() {
-    return window.innerHeight + window.scrollY >= document.body.scrollHeight - 240;
+  function nearTop() {
+    return window.scrollY <= 240;
   }
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
   }
 
-  function apiUrl(params) {
+  function updateStatus() {
+    if (!totalCount) {
+      setStatus("Nenhuma mensagem nesta sala ainda.");
+    } else if (shownCount < totalCount) {
+      setStatus(
+        "A mostrar as últimas " + shownCount + " de " + totalCount +
+        " mensagem(ns) nesta sala."
+      );
+    } else {
+      setStatus(totalCount + " mensagem(ns) nesta sala.");
+    }
+  }
+
+  function apiUrl(params, limit) {
     var url =
-      "/api/rooms/" + encodeURIComponent(meetCode) + "/messages?limit=50";
+      "/api/rooms/" + encodeURIComponent(meetCode) +
+      "/messages?limit=" + (limit || INITIAL_LIMIT);
     Object.keys(params).forEach(function (k) {
       if (params[k] !== null && params[k] !== undefined && params[k] !== "") {
         url += "&" + k + "=" + encodeURIComponent(params[k]);
@@ -215,8 +248,8 @@
     return url;
   }
 
-  function fetchMessages(params) {
-    return fetch(apiUrl(params), { credentials: "same-origin" }).then(function (
+  function fetchMessages(params, limit) {
+    return fetch(apiUrl(params, limit), { credentials: "same-origin" }).then(function (
       resp
     ) {
       if (!resp.ok) {
@@ -234,20 +267,23 @@
     if (loading) return;
     loading = true;
     setStatus("A carregar mensagens…");
-    fetchMessages({ q: query })
+    fetchMessages({ q: query }, INITIAL_LIMIT)
       .then(function (data) {
         list.innerHTML = "";
         seen = new Set();
         maxId = null;
         olderId = null;
         olderAt = null;
-        (data.messages || []).forEach(function (m) {
+        shownCount = 0;
+        totalCount = data.total || 0;
+        newestFirst(data.messages).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
           var id = messageId(m);
           if (id !== null) maxId = maxId === null ? id : Math.max(maxId, id);
           list.appendChild(renderMessage(m));
+          shownCount += 1;
         });
         olderId = data.first_id === undefined ? null : data.first_id;
         olderAt = data.first_created_at || null;
@@ -255,17 +291,14 @@
           ? data.has_older
           : data.has_more);
         updateLoadOlder();
-        setStatus(
-          data.total
-            ? data.total + " mensagem(ns) nesta sala."
-            : "Nenhuma mensagem nesta sala ainda."
-        );
+        updateStatus();
       })
       .catch(function (err) {
         setStatus("Falha ao carregar mensagens: " + err.message);
       })
       .finally(function () {
         loading = false;
+        updateLoadOlder();
       });
   }
 
@@ -273,11 +306,12 @@
     if (loading) return;
     var params = { q: query };
     if (maxId !== null) params.after_id = maxId;
-    var stick = nearBottom();
-    fetchMessages(params)
+    var stick = nearTop();
+    fetchMessages(params, POLL_LIMIT)
       .then(function (data) {
         var added = 0;
-        (data.messages || []).forEach(function (m) {
+        var frag = document.createDocumentFragment();
+        newestFirst(data.messages).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
@@ -287,12 +321,17 @@
             olderId = id;
             olderAt = m.created_at || null;
           }
-          list.appendChild(renderMessage(m));
+          frag.appendChild(renderMessage(m));
           added += 1;
         });
+        /* Newest first: brand-new messages enter at the TOP. */
+        if (added) list.insertBefore(frag, list.firstChild);
         if (added) {
-          setStatus(data.total + " mensagem(ns) nesta sala.");
-          if (stick) window.scrollTo(0, document.body.scrollHeight);
+          shownCount += added;
+          totalCount = data.total || totalCount + added;
+          updateLoadOlder();
+          updateStatus();
+          if (stick) window.scrollTo(0, 0);
         }
       })
       .catch(function () {
@@ -304,48 +343,60 @@
     if (loading || !hasMoreOlder) return;
     if (olderId === null && !olderAt) return;
     loading = true;
+    updateLoadOlder();
     var cursor = { q: query };
     if (olderId !== null) {
       cursor.before_id = olderId;
     } else {
       cursor.before_created_at = olderAt;
     }
-    fetchMessages(cursor)
+    fetchMessages(cursor, OLDER_LIMIT)
       .then(function (data) {
         var frag = document.createDocumentFragment();
         var added = 0;
-        (data.messages || []).forEach(function (m) {
+        newestFirst(data.messages).forEach(function (m) {
           var k = keyOf(m);
           if (seen.has(k)) return;
           seen.add(k);
           frag.appendChild(renderMessage(m));
           added += 1;
         });
-        list.insertBefore(frag, list.firstChild);
+        /* Newest first: the older page goes BELOW, so the reading
+         * point does not move at all. */
+        list.appendChild(frag);
         if (added) {
+          shownCount += added;
+          totalCount = data.total || totalCount;
           olderId = data.first_id === undefined ? null : data.first_id;
           olderAt = data.first_created_at || null;
         }
         hasMoreOlder = !!(data.has_older !== undefined
           ? data.has_older
           : data.has_more);
+        if (!added) hasMoreOlder = false;
         updateLoadOlder();
-        if (!added) {
-          hasMoreOlder = false;
-          updateLoadOlder();
-          setStatus("Não há mensagens anteriores.");
-        }
+        updateStatus();
       })
       .catch(function (err) {
         setStatus("Falha ao carregar anteriores: " + err.message);
       })
       .finally(function () {
         loading = false;
+        updateLoadOlder();
       });
   }
 
   function updateLoadOlder() {
-    if (loadOlderBtn) loadOlderBtn.disabled = !hasMoreOlder;
+    if (!loadOlderBtn) return;
+    /* The button only exists when there IS an older page; it sits
+     * below the list, where the older messages will appear. */
+    loadOlderBtn.hidden = !hasMoreOlder;
+    loadOlderBtn.disabled = loading || !hasMoreOlder;
+    var remaining = Math.max(0, totalCount - shownCount);
+    loadOlderBtn.textContent = loading
+      ? "A carregar mensagens anteriores…"
+      : "Carregar mais mensagens anteriores" +
+        (remaining ? " (restam " + remaining + ")" : "");
   }
 
   var searchTimer = null;

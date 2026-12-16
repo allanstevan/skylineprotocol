@@ -56,9 +56,9 @@ class TestViewToggleBehaviour(unittest.TestCase):
         self.assertIn("viewPanels[k].hidden = k !== view", ROOM_JS)
         self.assertIn("mesaLista.hidden = view !== \"mesa\"", ROOM_JS)
 
-    def test_polling_and_autoscroll_only_near_bottom(self):
+    def test_polling_and_autoscroll_only_near_top(self):
         self.assertIn("setInterval(pollNew, 15000)", ROOM_JS)
-        self.assertIn("function nearBottom()", ROOM_JS)
+        self.assertIn("function nearTop()", ROOM_JS)
         self.assertIn("if (stick) window.scrollTo", ROOM_JS)
 
 
