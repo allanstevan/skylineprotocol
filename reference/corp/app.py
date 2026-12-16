@@ -426,6 +426,12 @@ def kafka_publish_composer(meet_code: str, agent_id: str, message: str) -> Optio
     if os.environ.get("SKYLINE_KAFKA_ENABLED") != "1":
         return None
     try:
+        import sys
+        vendor = str(ROOT / "kafka_layer" / "vendor")
+        if vendor not in sys.path:
+            sys.path.insert(0, vendor)
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
         from kafka_layer.envelope import build_envelope
         from kafka_layer.producer import KafkaProducer, ProducerUnavailable
     except Exception:
