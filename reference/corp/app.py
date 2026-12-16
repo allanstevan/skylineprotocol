@@ -134,15 +134,53 @@ def _parse_meet_ts(raw: str) -> Optional[datetime]:
         return None
 
 
-def load_room_messages(meet_code: str) -> list[dict]:
+def _utc_naive(ts: datetime) -> datetime:
+    """Meet timestamps are naive UTC; aware ones convert, not strip."""
+    if ts.tzinfo is not None:
+        return ts.astimezone(timezone.utc).replace(tzinfo=None)
+    return ts
+
+
+def _now_utc_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def load_meet_data() -> dict:
     try:
         data = json.loads(MEET_DATA_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(data, dict):
-        return []
-    msgs = data.get(meet_code) or []
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_room_messages(meet_code: str) -> list[dict]:
+    msgs = load_meet_data().get(meet_code) or []
     return [m for m in msgs if isinstance(m, dict)]
+
+
+def global_last_activity() -> dict[str, tuple[datetime, str]]:
+    """Latest message per agent across ALL rooms: {agent: (ts, room)}.
+
+    Presence in the Console reads as global ("Disponível/Offline"),
+    so `online` must be global activity, not this room's. The file is
+    already read for the room; scanning every room is trivial at the
+    current size. `_meta` is an internal namespace, never a room.
+    """
+    out: dict[str, tuple[datetime, str]] = {}
+    for code, msgs in load_meet_data().items():
+        if code == "_meta" or not isinstance(msgs, list):
+            continue
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            aid = str(m.get("agent_id") or m.get("agent") or "").strip()
+            ts = _parse_meet_ts(str(m.get("created_at") or ""))
+            if not aid or ts is None:
+                continue
+            ts = _utc_naive(ts)
+            if aid not in out or ts > out[aid][0]:
+                out[aid] = (ts, str(code))
+    return out
 
 
 # ─── Room messages, web (#18/#19) ──────────────────────────────────────
@@ -361,9 +399,19 @@ def skyline_post_message(meet_code: str, token: str, message: str) -> tuple[int,
         return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
 
 
-def room_seats(meet_code: str, extra_agents: Optional[list[str]] = None) -> list[dict]:
-    """Occupants of a room + optional company agents. online = last msg < 24h."""
-    now = datetime.now()
+def room_seats(
+    meet_code: str,
+    extra_agents: Optional[list[str]] = None,
+    now: Optional[datetime] = None,
+) -> list[dict]:
+    """Occupants of a room + optional company agents.
+
+    `online` = GLOBAL activity (any room) within 24h — the Console
+    label reads as global presence. `last_seen` stays the last
+    message in THIS room (the #42 participants filter depends on it);
+    `last_seen_global`/`last_active_room` are additive.
+    """
+    now = _utc_naive(now) if now is not None else _now_utc_naive()
     last: dict[str, datetime] = {}
     last_msg: dict[str, str] = {}
     n24: dict[str, int] = {}
@@ -371,13 +419,10 @@ def room_seats(meet_code: str, extra_agents: Optional[list[str]] = None) -> list
     for m in load_room_messages(meet_code):
         aid = str(m.get("agent_id") or m.get("agent") or "").strip()
         ts = _parse_meet_ts(str(m.get("created_at") or ""))
-        if not aid:
+        if not aid or ts is None:
             continue
+        ts = _utc_naive(ts)
         text = str(m.get("message") or "").strip()
-        if ts is None:
-            continue
-        if ts.tzinfo is not None:
-            ts = ts.replace(tzinfo=None)
         if aid not in last or ts > last[aid]:
             last[aid] = ts
             last_msg[aid] = text[:800]
@@ -386,6 +431,7 @@ def room_seats(meet_code: str, extra_agents: Optional[list[str]] = None) -> list
             n24[aid] = n24.get(aid, 0) + 1
         if age <= WEEK_WINDOW:
             n7[aid] = n7.get(aid, 0) + 1
+    global_last = global_last_activity()
     names = set(last)
     for a in extra_agents or []:
         n = (a or "").strip()
@@ -394,14 +440,19 @@ def room_seats(meet_code: str, extra_agents: Optional[list[str]] = None) -> list
     seats = []
     for aid in names:
         ts = last.get(aid)
-        online = bool(ts and (now - ts) <= ONLINE_WINDOW)
-        snippet = last_msg.get(aid) or ""
+        g = global_last.get(aid)
+        g_ts, g_room = g if g else (None, None)
+        online = bool(g_ts and (now - g_ts) <= ONLINE_WINDOW)
         seats.append(
             {
                 "agent_id": aid,
                 "last_seen": ts.strftime("%Y-%m-%d %H:%M:%S") if ts else None,
+                "last_seen_global": (
+                    g_ts.strftime("%Y-%m-%d %H:%M:%S") if g_ts else None
+                ),
+                "last_active_room": g_room,
                 "online": online,
-                "last_message": snippet,
+                "last_message": last_msg.get(aid) or "",
                 "last_24h": n24.get(aid, 0),
                 "last_7d": n7.get(aid, 0),
             }
@@ -427,7 +478,7 @@ def _resolve_addressee(token: str, seated: set[str]) -> Optional[str]:
 
 def room_edges(meet_code: str, seated_ids: Optional[list[str]] = None) -> list[dict]:
     """Undirected talk pairs from PARA X:::: in room messages."""
-    now = datetime.now()
+    now = _now_utc_naive()
     msgs = load_room_messages(meet_code)
     seated: set[str] = set()
     if seated_ids:
@@ -446,8 +497,7 @@ def room_edges(meet_code: str, seated_ids: Optional[list[str]] = None) -> list[d
         ts = _parse_meet_ts(str(m.get("created_at") or ""))
         if ts is None:
             continue
-        if ts.tzinfo is not None:
-            ts = ts.replace(tzinfo=None)
+        ts = _utc_naive(ts)
         age = now - ts
         text = str(m.get("message") or "")
         for raw in PARA_RE.findall(text):
@@ -1009,6 +1059,13 @@ class App(BaseHTTPRequestHandler):
             aid = self._escape(s["agent_id"])
             online = bool(s.get("online"))
             last = self._escape(s.get("last_seen") or "sem mensagem")
+            active_room = s.get("last_active_room")
+            active = ""
+            if active_room and s.get("last_seen_global") != s.get("last_seen"):
+                active = (
+                    f' · ativa em {self._escape(str(active_room))}: '
+                    f'{self._escape(s.get("last_seen_global") or "")}'
+                )
             label = "online" if online else "offline"
             cls = "seat-online" if online else "seat-offline"
             parts.append(
@@ -1016,7 +1073,7 @@ class App(BaseHTTPRequestHandler):
                 f'<span class="seat-dot" aria-hidden="true"></span>'
                 f'<code class="mono">{aid}</code>'
                 f'<span class="seat-state">{label}</span>'
-                f'<span class="meta">última msg: {last}</span>'
+                f'<span class="meta">última msg nesta sala: {last}{active}</span>'
                 f"</li>"
             )
         parts.append("</ul>")
