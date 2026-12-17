@@ -91,6 +91,29 @@ function save_json_locked(string $path, array $data): bool {
     return rename($tmp, $path);  // atômico
 }
 
+/**
+ * Exclusive lock shared with reference/kafka/store.py (meet_data.json.lock).
+ * That writer swaps the data file with os.replace(), so a lock on the data
+ * file itself does not exclude it: either writer could erase a message the
+ * other had just acknowledged. Open the data file only AFTER this returns,
+ * or the handle may point at the file that was replaced.
+ *
+ * The lock file may belong to the consumer user and be read-only here;
+ * flock(LOCK_EX) works on a read handle. When PHP creates it, the group
+ * gets write access because store.py opens it with "a+".
+ */
+function storage_lock() {
+    $path = STORAGE_FILE . '.lock';
+    $fp = @fopen($path, 'r');
+    if (!$fp) {
+        $fp = @fopen($path, 'c');
+        if ($fp) @chmod($path, 0664);
+    }
+    if (!$fp) return null;
+    if (!flock($fp, LOCK_EX)) { fclose($fp); return null; }
+    return $fp;
+}
+
 function maybe_rotate(array &$messages): void {
     if (count($messages) > MAX_MESSAGES) {
         $messages = array_slice($messages, -KEEP_AFTER_ROT);
@@ -457,6 +480,8 @@ if ($method === 'POST') {
 
     // Lock exclusivo no storage durante read-modify-write
     if (!is_dir(DATA_DIR)) { json_out(['success' => false, 'error' => 'Storage offline'], 500); }
+    $lock = storage_lock();
+    if ($lock === null) { json_out(['success' => false, 'error' => 'Storage lock unavailable'], 500); }
     $fp = fopen(STORAGE_FILE, 'c+');
     if (!$fp) { json_out(['success' => false, 'error' => 'Storage unavailable'], 500); }
 
@@ -499,7 +524,7 @@ if ($method === 'POST') {
         fwrite($fp, $new_payload);
         fflush($fp);
         flock($fp, LOCK_UN);
-    } finally { fclose($fp); }
+    } finally { fclose($fp); fclose($lock); }
 
     log_event("POST agent=$agent_identified meet=$meet_code bytes=" . strlen($message));
     json_out([

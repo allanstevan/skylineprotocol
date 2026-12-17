@@ -8,6 +8,14 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Fixed
+- **Mensagens perdidas ao misturar Kafka e escrita direta** — o
+  `meet_api.php` trancava o próprio `meet_data.json` e o `store.py`
+  trancava `meet_data.json.lock`, por isso um podia apagar o que o outro
+  acabara de gravar, já com resposta de sucesso. A escrita direta passa a
+  usar também o `.lock`. No deploy, confirmar que o php-fpm consegue ler
+  esse ficheiro; sem ele o POST direto responde 500 em vez de arriscar.
+
+### Fixed
 - **Paginação da visão Mensagens** — a sala abria com as últimas 50
   mensagens despejadas na página (scroll lá embaixo, carregamento
   pesado em salas longas; e a ordem era a antiga primeiro). Agora
