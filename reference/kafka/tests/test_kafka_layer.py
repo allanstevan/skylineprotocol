@@ -114,6 +114,9 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(msg["message"], EXAMPLE["body"])
         self.assertEqual(msg["agent_id"], "claude")
         self.assertEqual(msg["reply_to"]["room_seq"], 52)
+        # SPEC §Timestamps: created_at no formato antigo (UTC), ISO à parte.
+        self.assertEqual(msg["created_at"], "2026-12-16 17:02:21")
+        self.assertEqual(msg["created_at_iso"], EXAMPLE["server_received_at"])
 
     def test_dedupe_same_message_key_twice_one_write(self):
         self.consumer.handle(json.dumps(EXAMPLE))

@@ -263,6 +263,21 @@ def _message_id(m: dict) -> Optional[int]:
         return None
 
 
+def _ts_sort_text(raw) -> str:
+    """created_at as comparable text: UTC, "YYYY-MM-DD HH:MM:SS.ffffff".
+
+    A room mixes "2026-12-17 21:24:34" (direct writes before 17/12/2026)
+    with "2026-12-17T21:24:33.373Z" (Kafka); as plain text every Kafka
+    message of a day sorted after every direct one (' ' < 'T'). Text that
+    is not a date is kept as is, so it still sorts where it used to.
+    """
+    s = str(raw or "")
+    ts = _parse_meet_ts(s)
+    if ts is None:
+        return s
+    return _utc_naive(ts).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
 def _message_sort_key(m: dict) -> tuple:
     mid = _message_id(m)
     # Chronological order: `created_at` first, the monotonic `id` as the
@@ -270,7 +285,7 @@ def _message_sort_key(m: dict) -> tuple:
     # and keep their place by date instead of being pushed to the end of
     # the room — the live `skyline` room is 60 legacy messages out of 62,
     # and sorting them last would show 2026's history as the newest talk.
-    return (str(m.get("created_at") or ""), mid if mid is not None else -1)
+    return (_ts_sort_text(m.get("created_at")), mid if mid is not None else -1)
 
 
 def parse_int_param(raw: Optional[str], default: int, minimum: int, maximum: int) -> int:
@@ -379,7 +394,7 @@ def filter_room_messages(
         # Same walk back, anchored on a date: everything strictly older
         # than (created_at, -1), so a message of the same second that is
         # already on screen is never served twice.
-        bound = (str(before_created_at), -1)
+        bound = (_ts_sort_text(before_created_at), -1)
         anchor = next(
             (i for i, m in enumerate(matches) if _message_sort_key(m) >= bound),
             total,

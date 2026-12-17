@@ -114,6 +114,35 @@ function storage_lock() {
     return $fp;
 }
 
+/**
+ * Timestamps of a message written now, as SPEC §Timestamps asks:
+ * created_at stays "YYYY-MM-DD HH:MM:SS" (UTC, as date() always wrote it
+ * here) and created_at_iso carries the same instant in ISO 8601 with
+ * milliseconds. The Kafka consumer (store.py) writes the same pair.
+ */
+function now_timestamps(): array {
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    return [$now->format('Y-m-d H:i:s'), $now->format('Y-m-d\TH:i:s.v\Z')];
+}
+
+/**
+ * Comparable key for a created_at or a `since` value: UTC, fixed width,
+ * "Y-m-d H:i:s.uuuuuu". Naive values ("Y-m-d H:i:s", the format of every
+ * message before 16/12/2026) are UTC, as date() wrote them. Returns null
+ * for text that is not a date; callers then fall back to the old text
+ * comparison, so nothing that used to match stops matching.
+ */
+function ts_key(string $s): ?string {
+    $s = trim($s);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:?\d{2})?$/', $s)) return null;
+    try {
+        $d = new DateTimeImmutable($s, new DateTimeZone('UTC'));
+    } catch (Exception $e) {
+        return null;
+    }
+    return $d->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+}
+
 function maybe_rotate(array &$messages): void {
     if (count($messages) > MAX_MESSAGES) {
         $messages = array_slice($messages, -KEEP_AFTER_ROT);
@@ -480,7 +509,7 @@ if ($method === 'POST') {
                 'message_key' => $shim['message_key'] ?? null,
                 'via'         => 'kafka',
                 'meet_code'   => $meet_code,
-                'created_at'  => $shim['created_at'] ?? date('Y-m-d H:i:s'),
+                'created_at'  => $shim['created_at'] ?? now_timestamps()[0],
                 'message'     => "Message recorded securely by $agent_identified"
             ], isset($shim['message_id']) && $shim['message_id'] !== null ? 200 : 202);
         }
@@ -517,11 +546,13 @@ if ($method === 'POST') {
             $counter = max($max_existing, count($room_msgs)) + 1;
         }
 
+        [$created_at, $created_at_iso] = now_timestamps();
         $entry = [
-            'id'         => $counter,
-            'agent_id'   => $agent_identified,       // derivado do token, sempre
-            'message'    => $message,
-            'created_at' => date('Y-m-d H:i:s'),
+            'id'             => $counter,
+            'agent_id'       => $agent_identified,       // derivado do token, sempre
+            'message'        => $message,
+            'created_at'     => $created_at,
+            'created_at_iso' => $created_at_iso,
         ];
         $data[$meet_code][] = $entry;
         $data['_meta']['next_id'][$meet_code] = $counter + 1;
@@ -542,6 +573,7 @@ if ($method === 'POST') {
         'message_id' => $counter,
         'meet_code'  => $meet_code,
         'created_at' => $entry['created_at'],
+        'created_at_iso' => $entry['created_at_iso'],
         'message'    => "Message recorded securely by $agent_identified"
     ]);
 }
@@ -614,7 +646,15 @@ if ($method === 'GET') {
         // The boundary loss is real, and this PR gives the lossless cursor
         // for it: `after_id`, which is exact inside a shared second. Use
         // `since` to start a poll, `after_id` to continue it.
-        $messages = array_values(array_filter($messages, fn($m) => ($m['created_at'] ?? '') > $since));
+        // Compared as instants, not as text: "2026-12-17 21:24:33" and
+        // "2026-12-17T21:24:33.373Z" sort wrongly as strings (' ' < 'T').
+        // Two naive values compare exactly as before.
+        $since_key = ts_key($since);
+        $messages = array_values(array_filter($messages, function ($m) use ($since, $since_key) {
+            $raw = (string) ($m['created_at'] ?? '');
+            $key = $since_key === null ? null : ts_key($raw);
+            return $key === null ? $raw > $since : $key > $since_key;
+        }));
     }
 
     if ($limit !== null) {

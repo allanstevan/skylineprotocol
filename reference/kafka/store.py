@@ -17,9 +17,22 @@ import fcntl
 import json
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROTATE_OVER = 500
+
+
+def legacy_created_at(iso: str) -> str:
+    """"2026-12-17T21:24:33.373Z" -> "2026-12-17 21:24:33" (UTC).
+
+    Até 17/12/2026 o created_at do Kafka era o ISO e a sala misturava os
+    dois formatos; o `since` do meet_api.php comparava-os como texto.
+    """
+    ts = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    if ts.tzinfo is not None:
+        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+    return ts.strftime("%Y-%m-%d %H:%M:%S")
 ROTATE_KEEP = 250
 
 
@@ -87,7 +100,10 @@ class MeetDataStore:
                     "id": room_seq,
                     "agent_id": env["agent_id"],
                     "message": env["body"],
-                    "created_at": env["server_received_at"],
+                    # SPEC §Timestamps: created_at "YYYY-MM-DD HH:MM:SS" (UTC),
+                    # o mesmo formato da escrita direta; ISO em created_at_iso.
+                    "created_at": legacy_created_at(env["server_received_at"]),
+                    "created_at_iso": env["server_received_at"],
                     "metadata": env.get("metadata") or {},
                     # envelope (aditivo)
                     "schema_version": env["schema_version"],
