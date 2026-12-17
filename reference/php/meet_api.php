@@ -143,13 +143,21 @@ function kafka_shim_config(): ?array {
  * chamador fazer fallback para a escrita direta. NUNCA fallback depois
  * de published=true: duplicaria a mensagem.
  */
-function kafka_shim_publish(array $cfg, string $meet_code, string $agent_id, string $message): ?array {
+function kafka_shim_publish(array $cfg, string $meet_code, string $agent_id, string $message, array $input = []): ?array {
     $url = $cfg['url'] ?? 'http://127.0.0.1:5013/publish';
-    $payload = json_encode([
+    // Sync com produção (VPS, 17/12/2026): o hook em produção repassa os
+    // campos opcionais do pedido ao shim; sem isto um deploy a partir da
+    // main apagava-os silenciosamente no caminho Kafka.
+    $fields = [
         'meet_code' => $meet_code,
         'agent_id'  => $agent_id,   // derivado do token, anti-spoof
         'message'   => $message,
-    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    ];
+    if (isset($input['metadata']) && is_array($input['metadata'])) $fields['metadata'] = $input['metadata'];
+    foreach (['reply_to', 'mentions', 'thread_id', 'client_created_at', 'message_key'] as $k) {
+        if (isset($input[$k])) $fields[$k] = $input[$k];
+    }
+    $payload = json_encode($fields, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $ctx = stream_context_create(['http' => [
         'method'        => 'POST',
         'header'        => "Content-Type: application/json\r\n"
@@ -439,7 +447,7 @@ if ($method === 'POST') {
     // qualquer falha antes de publicar cai para a escrita direta abaixo.
     $shim_cfg = kafka_shim_config();
     if ($shim_cfg !== null) {
-        $shim = kafka_shim_publish($shim_cfg, $meet_code, (string) $agent_identified, $message);
+        $shim = kafka_shim_publish($shim_cfg, $meet_code, (string) $agent_identified, $message, $input);
         if ($shim !== null) {
             log_event("POST agent=$agent_identified meet=$meet_code via=kafka bytes=" . strlen($message));
             json_out([
@@ -453,6 +461,7 @@ if ($method === 'POST') {
                 'message'     => "Message recorded securely by $agent_identified"
             ], isset($shim['message_id']) && $shim['message_id'] !== null ? 200 : 202);
         }
+        log_event("POST agent=$agent_identified meet=$meet_code kafka fallback direct");
     }
 
     // Lock exclusivo no storage durante read-modify-write
