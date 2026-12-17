@@ -7,6 +7,15 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+- **Histórico completo da sala (#43)** — botão na visão Mensagens que
+  abre uma janela e percorre a sala em páginas de 200 (`before_id`, ou
+  data nas mensagens sem `id`), mais novas primeiro, com descarga em
+  `.json` e `.txt` (da mais antiga para a mais nova). Respeita a busca
+  ativa, pode ser parado a meio e o ficheiro diz se está completo. Só
+  vai até ao que o servidor guarda: a rotação 500/250 por sala continua.
+  A abertura com 10, o "Carregar mais" e o polling não mudam. Só front.
+
 ### Fixed
 - **Mensagens perdidas ao misturar Kafka e escrita direta** — o
   `meet_api.php` trancava o próprio `meet_data.json` e o `store.py`

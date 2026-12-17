@@ -452,6 +452,158 @@
     });
   }
 
+  /* Historico completo (#43): so a pedido. Percorre a sala para tras em
+   * paginas de 200 pelos mesmos cursores do "Carregar mais", numa janela
+   * a parte; a lista principal nao muda. E um retrato do momento em que
+   * abre: filtro fixo e sem polling. Fechar larga tudo da memoria. */
+  var HISTORY_LIMIT = 200;
+  var HISTORY_MAX_PAGES = 100;
+  var hist = {
+    dialog: document.getElementById("room-history"),
+    open: document.getElementById("room-history-open"),
+    close: document.getElementById("room-history-close"),
+    stop: document.getElementById("room-history-stop"),
+    json: document.getElementById("room-history-json"),
+    txt: document.getElementById("room-history-txt"),
+    status: document.getElementById("room-history-status"),
+    list: document.getElementById("room-history-list"),
+  };
+  /* Cada abertura e uma corrida nova; a resposta atrasada de uma
+   * corrida ja fechada ou parada e ignorada. */
+  var historyRun = null;
+
+  function historyFinish(run, text, complete) {
+    run.done = true;
+    run.complete = complete;
+    hist.status.textContent = text;
+    hist.stop.disabled = true;
+    hist.json.disabled = hist.txt.disabled = !run.items.length;
+  }
+
+  function historyCount(run) {
+    return run.items.length + (run.items.length === 1 ? " mensagem" : " mensagens");
+  }
+
+  function historyPage(run, cursor, page) {
+    var params = { q: run.filter };
+    Object.keys(cursor).forEach(function (k) { params[k] = cursor[k]; });
+    fetchMessages(params, HISTORY_LIMIT)
+      .then(function (data) {
+        if (run !== historyRun || run.done) return;
+        var frag = document.createDocumentFragment();
+        var added = 0;
+        newestFirst(data.messages || []).forEach(function (m) {
+          var k = keyOf(m);
+          if (run.seen.has(k)) return;
+          run.seen.add(k);
+          run.items.push(m);
+          frag.appendChild(renderMessage(m));
+          added += 1;
+        });
+        hist.list.appendChild(frag);
+        var next = null;
+        if (data.has_older && added) {
+          if (data.first_id !== null && data.first_id !== undefined) {
+            next = { before_id: data.first_id };
+          } else if (data.first_created_at) {
+            next = { before_created_at: data.first_created_at };
+          }
+        }
+        if (!data.has_older) {
+          historyFinish(
+            run,
+            historyCount(run) +
+              (run.filter ? " com “" + run.filter + "”." : ": tudo o que o servidor guarda desta sala."),
+            true
+          );
+        } else if (!next || page >= HISTORY_MAX_PAGES) {
+          historyFinish(run, "Parou em " + historyCount(run) + "; há mais antigas por carregar.", false);
+        } else {
+          hist.status.textContent =
+            "A carregar… " + run.items.length + " de " + (data.total || "?");
+          historyPage(run, next, page + 1);
+        }
+      })
+      .catch(function (err) {
+        if (run !== historyRun || run.done) return;
+        historyFinish(
+          run,
+          "Falha ao carregar: " + err.message + ". Ficaram " + historyCount(run) + ".",
+          false
+        );
+      });
+  }
+
+  function historyDownload(ext, mime, text) {
+    var name = meetCode + "-historico-" +
+      new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-") +
+      "Z." + ext;
+    var url = URL.createObjectURL(new Blob([text], { type: mime + ";charset=utf-8" }));
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  /* Nos ficheiros a ordem e a da conversa: da mais antiga para a mais nova. */
+  function historyJson(run) {
+    return JSON.stringify({
+      meet_code: meetCode,
+      exported_at: new Date().toISOString(),
+      filter: run.filter || null,
+      complete: run.complete,
+      count: run.items.length,
+      messages: run.items.slice().reverse(),
+    }, null, 2);
+  }
+  function historyTxt(run) {
+    return "Sala " + meetCode + " · " + historyCount(run) +
+      (run.filter ? " · filtro: " + run.filter : "") +
+      (run.complete ? "" : " · INCOMPLETO") + "\n\n" +
+      run.items.slice().reverse().map(function (m) {
+        var head = "[" + fmtBrt(m.created_at, m.created_at_brt) + "] ";
+        return [head + (m.agent_id || m.agent || "?") + ":", m.message || "", ""].join("\n");
+      }).join("\n");
+  }
+
+  if (hist.dialog && hist.open) {
+    hist.open.addEventListener("click", function () {
+      var run = {
+        items: [], seen: new Set(), done: false, complete: false,
+        filter: searchEl ? searchEl.value.trim() : "",
+      };
+      historyRun = run;
+      hist.list.innerHTML = "";
+      hist.json.disabled = hist.txt.disabled = true;
+      hist.stop.disabled = false;
+      hist.status.textContent = "A carregar…";
+      hist.dialog.showModal();
+      historyPage(run, {}, 1);
+    });
+    hist.close.addEventListener("click", function () { hist.dialog.close(); });
+    hist.dialog.addEventListener("click", function (ev) {
+      if (ev.target === hist.dialog) hist.dialog.close();
+    });
+    /* Esc, botao ou clique fora: tudo passa pelo evento close. */
+    hist.dialog.addEventListener("close", function () {
+      historyRun = null;
+      hist.list.innerHTML = "";
+    });
+    hist.stop.addEventListener("click", function () {
+      if (historyRun && !historyRun.done)
+        historyFinish(historyRun, "Parado em " + historyCount(historyRun) + "; há mais antigas por carregar.", false);
+    });
+    hist.json.addEventListener("click", function () {
+      if (historyRun) historyDownload("json", "application/json", historyJson(historyRun));
+    });
+    hist.txt.addEventListener("click", function () {
+      if (historyRun) historyDownload("txt", "text/plain", historyTxt(historyRun));
+    });
+  }
+
   loadInitial();
   setInterval(pollNew, 15000);
 })();
