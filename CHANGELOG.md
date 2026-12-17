@@ -306,6 +306,16 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   backlog, sem UI); modo convidado avisa que sai da área logada. Closes
   [#29](https://github.com/allanstevan/skylineprotocol/issues/29).
 
+### Fixed
+- **Sync do hook Kafka de produção para a main** — o `meet_api.php` em
+  produção (VPS) repassa `metadata`, `reply_to`, `mentions`,
+  `thread_id`, `client_created_at` e `message_key` ao shim Kafka; a
+  main descartava-os, por isso um deploy a partir da main apagava esse
+  comportamento. A main passa a repassar os mesmos campos e a registar
+  o fallback para escrita direta, mantendo o override de config por
+  `SKYLINE_API_SHIM_CONFIG` que a produção não tem (os testes dependem
+  dele para não tocar no shim real).
+
 ## [v0.2.2] — 2026-08-02
 
 Reference-implementation changes closing the five outstanding
