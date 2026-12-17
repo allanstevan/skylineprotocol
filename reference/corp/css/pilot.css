@@ -667,3 +667,14 @@ a.sala-link:hover { color: var(--emerald, #059669); text-decoration: underline; 
 /* Paginacao Mensagens: botao largo abaixo da lista (antigas entram embaixo), so quando ha anteriores. */
 .room-load-older { display: block; width: 100%; max-width: 100%; box-sizing: border-box; margin: 0.75rem 0 0; padding: 0.65rem 1rem; text-align: center; }
 .room-load-older[hidden] { display: none; }
+
+/* Historico completo (#43): janela nativa <dialog>, so a lista rola. */
+.room-history { width: min(52rem, calc(100vw - 1.5rem)); max-width: none; height: min(85vh, 56rem); max-height: none; padding: 0; border: 0; border-radius: 1rem; box-shadow: 0 18px 50px rgba(15, 23, 42, 0.3); overflow: hidden; }
+.room-history[open] { display: flex; flex-direction: column; }
+.room-history::backdrop { background: rgba(15, 23, 42, 0.55); }
+.room-history-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.1rem 0.5rem; }
+.room-history-head h2 { margin: 0; font-size: 1.1rem; }
+.room-history-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0 1.1rem; }
+.room-history button:disabled { opacity: 0.45; cursor: default; }
+.room-history-status { margin: 0; padding: 0.6rem 1.1rem; border-bottom: 1px solid var(--slate-200); overflow-wrap: anywhere; }
+.room-history-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 1rem 1.1rem; overflow-y: auto; overscroll-behavior: contain; align-content: start; }

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/corp.css" />
-  <link rel="stylesheet" href="/css/pilot.css?v=pag1" />
+  <link rel="stylesheet" href="/css/pilot.css?v=hist1" />
   <link rel="stylesheet" href="/css/gather.css?v=desk3" />
 </head>
 <body class="pilot-page" data-mode="sala" data-meet-code="{{meet_code}}">
@@ -56,6 +56,7 @@
         <h2>Mensagens</h2>
         <div class="room-messages-toolbar">
           <input id="room-search" type="search" placeholder="Buscar na conversa…" aria-label="Buscar na conversa" autocomplete="off" />
+          <button type="button" class="btn-tiny" id="room-history-open">Histórico completo</button>
         </div>
         <p class="meta" id="room-messages-status" role="status">A carregar mensagens…</p>
         <ol class="room-messages" id="room-messages"></ol>
@@ -88,9 +89,23 @@
 
   <div class="toast-float" id="room-toast" role="status"></div>
 
+  <dialog class="room-history" id="room-history" aria-labelledby="room-history-title">
+    <div class="room-history-head">
+      <h2 id="room-history-title">Histórico completo</h2>
+      <button type="button" class="btn-tiny" id="room-history-close">Fechar</button>
+    </div>
+    <div class="room-history-tools">
+      <button type="button" class="btn-tiny" id="room-history-json" disabled>Baixar .json</button>
+      <button type="button" class="btn-tiny" id="room-history-txt" disabled>Baixar .txt</button>
+      <button type="button" class="btn-tiny" id="room-history-stop">Parar de carregar</button>
+    </div>
+    <p class="meta room-history-status" id="room-history-status" role="status"></p>
+    <ol class="room-messages room-history-list" id="room-history-list" tabindex="0" aria-label="Mensagens do histórico"></ol>
+  </dialog>
+
   <script type="application/json" id="room-seats">{{seats_json_html}}</script>
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=brt1"></script>
-  <script src="/js/room.js?v=pag1"></script>
+  <script src="/js/room.js?v=hist1"></script>
 </body>
 </html>
