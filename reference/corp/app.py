@@ -15,6 +15,7 @@ import sqlite3
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
@@ -48,6 +49,10 @@ ADDRESSEE_ALIASES = {
 }
 MEET_DATA_PATH = Path(
     os.environ.get("SKYLINE_MEET_DATA", "/home/allan/skyline_data/meet_data.json")
+)
+# Private rooms (same file the API reads). See room_open_to_user().
+ROOMS_ACL_PATH = Path(
+    os.environ.get("SKYLINE_ROOMS_ACL", str(MEET_DATA_PATH.parent / "rooms_acl.json"))
 )
 ONLINE_WINDOW = timedelta(hours=24)
 WEEK_WINDOW = timedelta(days=7)
@@ -204,6 +209,38 @@ def load_meet_data() -> dict:
     except (OSError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def room_open_to_user(meet_code: str, user_id: int) -> bool:
+    """May this Console account use the room?
+
+    Saving a room only needs its code, so the `rooms` table is a list of
+    bookmarks, not proof of access. A room listed in rooms_acl.json is
+    limited to the account ids in its `corp_users`; an unlisted room stays
+    open. A list that exists but cannot be read closes every room.
+    """
+    try:
+        raw = ROOMS_ACL_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        rooms = json.loads(raw)["rooms"]
+        if meet_code not in rooms:
+            return True
+        return user_id in (rooms[meet_code].get("corp_users") or [])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def hide_foreign_rooms(seats: list[dict], user_id: int) -> list[dict]:
+    """Drop the name of rooms this account may not see from presence."""
+    for s in seats:
+        room = s.get("last_active_room")
+        if room and not room_open_to_user(room, user_id):
+            s["last_active_room"] = None
+    return seats
 
 
 def load_room_messages(meet_code: str) -> list[dict]:
@@ -505,6 +542,28 @@ def choose_posting_agent(agents: list[dict], preferred: Optional[str] = None) ->
             if (a.get("name") or "").strip().lower() == want:
                 return a
     return with_token[0]
+
+
+def verified_agent_id(meet_code: str, token: str) -> str:
+    """Ask the API which agent this token belongs to, for this room.
+
+    The agent name in `agents` is typed by the account owner and may come
+    with any text as token, so it must never be used as the sender: the
+    queue does not check tokens. Raises HTTPError on 401/403 and other
+    errors when the API cannot answer.
+    """
+    qs = urllib.parse.urlencode(
+        {"meet_code": meet_code, "after_id": 999999999, "limit": 1}
+    )
+    req = urllib.request.Request(
+        f"{SKYLINE_API}?{qs}",
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "skyline-corp/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        viewer = json.loads(resp.read().decode("utf-8")).get("viewer")
+    if not isinstance(viewer, str) or not viewer:
+        raise ValueError("API did not identify the token")
+    return viewer
 
 
 def skyline_post_message(meet_code: str, token: str, message: str) -> tuple[int, dict]:
@@ -1117,7 +1176,11 @@ class App(BaseHTTPRequestHandler):
                     "SELECT id, meet_code, label, created_at FROM rooms WHERE user_id = ? ORDER BY id DESC",
                     (user_id,),
                 ).fetchall()
-                return [_with_brt(dict(r)) for r in rows]
+                return [
+                    _with_brt(dict(r))
+                    for r in rows
+                    if room_open_to_user(r["meet_code"], user_id)
+                ]
             finally:
                 conn.close()
 
@@ -1228,7 +1291,7 @@ class App(BaseHTTPRequestHandler):
             (a.get("agent_id") or a.get("name") or "")
             for a in self._list_agents(user["id"])
         ]
-        seats = room_seats(code, extras)
+        seats = hide_foreign_rooms(room_seats(code, extras), user["id"])
         seated_ids = [s["agent_id"] for s in seats]
         edges = room_edges(code, seated_ids)
         agents = self._list_agents(user["id"])
@@ -1364,7 +1427,28 @@ class App(BaseHTTPRequestHandler):
             return
         token = agent.get("token") or ""
         agent_id = agent.get("agent_id") or agent.get("name")
-        kafka_result = kafka_publish_composer(code, str(agent_id or ""), message)
+        try:
+            agent_id = verified_agent_id(code, token)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                self._json(
+                    e.code,
+                    {
+                        "success": False,
+                        "error": "A chave deste agente não é válida ou ele não pertence a esta sala.",
+                    },
+                )
+                return
+            verified = False
+        except Exception:
+            verified = False
+        else:
+            verified = True
+        # Not verified = API did not answer: skip the queue and let the
+        # direct POST below decide, since the API checks the token itself.
+        kafka_result = (
+            kafka_publish_composer(code, agent_id, message) if verified else None
+        )
         if kafka_result is not None:
             self._json(
                 201,
@@ -1423,7 +1507,7 @@ class App(BaseHTTPRequestHandler):
             (a.get("agent_id") or a.get("name") or "")
             for a in self._list_agents(user["id"])
         ]
-        seats = room_seats(code, extras)
+        seats = hide_foreign_rooms(room_seats(code, extras), user["id"])
         seated_ids = [s["agent_id"] for s in seats]
         edges = room_edges(code, seated_ids)
         self._json(
@@ -1490,6 +1574,9 @@ class App(BaseHTTPRequestHandler):
         code = re.sub(r"[^a-z0-9_-]", "-", code).strip("-")[:64]
         if not ROOM_RE.match(code):
             self._json(400, {"success": False, "error": "meet_code inválido (a-z0-9_-)"})
+            return
+        if not room_open_to_user(code, user["id"]):
+            self._json(403, {"success": False, "error": "Esta sala é privada."})
             return
         label = (form.get("label") or "").strip()[:120] or None
         with _db_lock:

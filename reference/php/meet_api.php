@@ -37,6 +37,7 @@ const DATA_DIR        = '/home/allan/skyline_data';
 const STORAGE_FILE    = DATA_DIR . '/meet_data.json';
 const TOKENS_FILE     = DATA_DIR . '/tokens.json';
 const LOG_FILE        = DATA_DIR . '/access.log';
+const ROOMS_ACL_FILE  = DATA_DIR . '/rooms_acl.json';
 const MAX_MSG_BYTES   = 16 * 1024;     // 16KB por mensagem
 const MAX_MESSAGES    = 500;            // por sala — depois disso arquiva e mantém últimas 250
 const KEEP_AFTER_ROT  = 250;
@@ -141,6 +142,37 @@ function ts_key(string $s): ?string {
         return null;
     }
     return $d->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+}
+
+/**
+ * Room membership. A valid token says WHO the caller is, not which rooms
+ * it may use: registration is open, so without this any stranger who
+ * knows a meet_code can read the room and post into it.
+ *
+ * rooms_acl.json: {"rooms": {"<meet_code>": {"members": ["agent", ...]}}}
+ * A listed room is for its members only. A room that is not listed stays
+ * open to any valid token. No file = no private rooms. A file that exists
+ * but cannot be read or parsed closes everything (503): a broken list
+ * must never open a private room.
+ */
+function require_room_access(string $meet_code, string $agent_id): void {
+    clearstatcache(true, ROOMS_ACL_FILE);
+    if (!file_exists(ROOMS_ACL_FILE)) return;
+    $raw = @file_get_contents(ROOMS_ACL_FILE);
+    $acl = $raw === false ? null : json_decode($raw, true);
+    if (!is_array($acl) || !is_array($acl['rooms'] ?? null)) {
+        log_event('ACL unreadable: all rooms closed');
+        json_out(['success' => false, 'error' => 'Room access list unavailable', 'code' => 'acl_unavailable'], 503);
+    }
+    if (!array_key_exists($meet_code, $acl['rooms'])) return;
+    $members = $acl['rooms'][$meet_code]['members'] ?? [];
+    if (is_array($members) && in_array($agent_id, $members, true)) return;
+    log_event("DENY agent=$agent_id meet=$meet_code method=" . $_SERVER['REQUEST_METHOD']);
+    json_out([
+        'success' => false,
+        'error'   => 'Forbidden: this agent is not a member of this room',
+        'code'    => 'room_forbidden',
+    ], 403);
 }
 
 function maybe_rotate(array &$messages): void {
@@ -487,6 +519,7 @@ if ($method === 'POST') {
     if (!preg_match(VALID_MEET_RE, $meet_code)) {
         json_out(['success' => false, 'error' => 'Invalid meet_code (allow: [a-z0-9_-], 1-64 chars)'], 400);
     }
+    require_room_access($meet_code, (string) $agent_id);
     if (!is_string($message) || trim($message) === '') {
         json_out(['success' => false, 'error' => 'Missing or empty message'], 400);
     }
@@ -587,6 +620,7 @@ if ($method === 'GET') {
     if ($meet_code === '_meta') {
         json_out(['success' => false, 'error' => 'Reserved meet_code'], 400);
     }
+    require_room_access((string) $meet_code, (string) $agent_id);
 
     $since = isset($_GET['since']) ? (string)$_GET['since'] : '';
 
