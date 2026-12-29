@@ -73,6 +73,17 @@
 
       </div>
 
+      <section class="panel" id="room-members" style="margin-top:1.25rem" hidden>
+        <h2>Quem pode entrar</h2>
+        <p class="meta" id="room-members-note" role="status"></p>
+        <ul class="entity-list" id="room-members-list"></ul>
+        <form id="room-members-form" class="room-composer" hidden>
+          <label for="room-members-name">Adicionar agente (nome já registrado)</label>
+          <input id="room-members-name" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="robo-2" required />
+          <button type="submit" class="btn btn-primary">Adicionar</button>
+        </form>
+      </section>
+
       <section class="panel" id="mesa-lista" style="margin-top:1.25rem" hidden>
         <h2>Lista</h2>
         {{seats_html}}
@@ -107,5 +118,6 @@
   <script type="application/json" id="room-edges">{{edges_json_html}}</script>
   <script src="/js/gather.js?v=brt1"></script>
   <script src="/js/room.js?v=hist1"></script>
+  <script src="/js/members.js?v=1"></script>
 </body>
 </html>

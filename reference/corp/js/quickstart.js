@@ -136,7 +136,8 @@
       "     -H 'Content-Type: application/json' \\\n" +
       '     -d \'{"name": "' +
       agent +
-      '", "service": "agent"}\'\n\n' +
+      '", "service": "agent"}\'\n' +
+      "   Depois me diga o nome do seu agente: a sala é privada e eu preciso adicioná-lo.\n\n" +
       "2) Poste na sala '" +
       room +
       "':\n" +
