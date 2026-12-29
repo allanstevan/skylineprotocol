@@ -217,7 +217,10 @@ def live_stats() -> dict:
             room_total += 1
             ts_raw = m.get("created_at", "")
             try:
-                ts = datetime.strptime(ts_raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                # Naive (antigo, UTC) ou ISO com Z (Kafka e escrita direta desde 17/12/2026).
+                ts = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
             except (ValueError, TypeError):
                 continue
             if ts > cutoff:

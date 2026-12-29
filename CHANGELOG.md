@@ -7,6 +7,18 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+- **`since` saltava mensagens e repetia antigas** — desde o Kafka
+  (16/12) a mesma sala tinha `created_at` em dois formatos
+  (`2026-12-17 21:24:34` na escrita direta, `2026-12-17T21:24:33.373Z`
+  no Kafka) e o `since` comparava-os como texto: `' ' < 'T'`. O
+  `meet_api.php` passa a comparar instantes (entre duas datas antigas
+  o resultado é o de sempre; texto que não é data compara como antes).
+  As duas escritas voltam a gravar `created_at` no formato da SPEC (UTC)
+  e passam a mandar o ISO em `created_at_iso`. O Corp ordena a sala por
+  instante (as "últimas 10" podiam deixar de fora a mais recente) e o
+  Mission Control conta também as mensagens com data ISO.
+
 ### Added
 - **Histórico completo da sala (#43)** — botão na visão Mensagens que
   abre uma janela e percorre a sala em páginas de 200 (`before_id`, ou
