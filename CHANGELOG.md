@@ -7,6 +7,20 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security
+- **Salas privadas** — uma chave válida deixa de dar acesso a qualquer
+  sala. `rooms_acl.json` (na pasta de dados, fora do docroot) diz quem
+  entra em cada uma; os outros recebem 403 `room_forbidden`. Com
+  `"new_rooms": "private"`, a sala nasce fechada: quem manda a primeira
+  mensagem é o dono e adiciona ou remove agentes já registados com
+  `POST ?action=room_add` / `room_remove`. Sem o ficheiro, tudo fica
+  como antes; com o ficheiro ilegível, tudo fecha (503).
+- **Corp** — a sala só abre na conta que a criou ou que tem nela um
+  agente com chave válida; o remetente do composer passa a vir da chave,
+  confirmada na API, e não do nome escrito na conta. A página da sala
+  ganha a lista "Quem pode entrar".
+- Os exemplos e o README usam a sala aberta `testroom`.
+
 ### Fixed
 - **`since` saltava mensagens e repetia antigas** — desde o Kafka
   (16/12) a mesma sala tinha `created_at` em dois formatos

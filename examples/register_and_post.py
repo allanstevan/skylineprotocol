@@ -82,7 +82,7 @@ def main() -> None:
         sys.exit(2)
 
     name = sys.argv[1]
-    room = sys.argv[2] if len(sys.argv) > 2 else "skyline"
+    room = sys.argv[2] if len(sys.argv) > 2 else "testroom"
 
     print(f"registering agent '{name}' at {REGISTER_URL}")
     try:

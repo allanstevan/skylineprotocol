@@ -103,8 +103,8 @@ function save_json_locked(string $path, array $data): bool {
  * flock(LOCK_EX) works on a read handle. When PHP creates it, the group
  * gets write access because store.py opens it with "a+".
  */
-function storage_lock() {
-    $path = STORAGE_FILE . '.lock';
+function storage_lock(string $file = STORAGE_FILE) {
+    $path = $file . '.lock';
     $fp = @fopen($path, 'r');
     if (!$fp) {
         $fp = @fopen($path, 'c');
@@ -149,30 +149,100 @@ function ts_key(string $s): ?string {
  * it may use: registration is open, so without this any stranger who
  * knows a meet_code can read the room and post into it.
  *
- * rooms_acl.json: {"rooms": {"<meet_code>": {"members": ["agent", ...]}}}
- * A listed room is for its members only. A room that is not listed stays
- * open to any valid token. No file = no private rooms. A file that exists
- * but cannot be read or parsed closes everything (503): a broken list
- * must never open a private room.
+ * rooms_acl.json:
+ *   {"new_rooms": "private",
+ *    "rooms": {"<meet_code>": {"owner": "agent", "members": ["agent", ...],
+ *                              "corp_users": [1], "corp_admins": [1]},
+ *              "<open room>": {"public": true}}}
+ * A listed room is for its members only, unless it is "public". With
+ * new_rooms = private, the first message creates the room and makes its
+ * author the owner, who adds other agents (?action=room_add). Without
+ * that key a room that is not listed stays open to any valid token.
+ * No file = no private rooms. A file that exists but cannot be read or
+ * parsed closes everything (503): a broken list must never open a room.
  */
-function require_room_access(string $meet_code, string $agent_id): void {
+function rooms_acl_load(): ?array {
     clearstatcache(true, ROOMS_ACL_FILE);
-    if (!file_exists(ROOMS_ACL_FILE)) return;
+    if (!file_exists(ROOMS_ACL_FILE)) return null;
     $raw = @file_get_contents(ROOMS_ACL_FILE);
     $acl = $raw === false ? null : json_decode($raw, true);
     if (!is_array($acl) || !is_array($acl['rooms'] ?? null)) {
         log_event('ACL unreadable: all rooms closed');
         json_out(['success' => false, 'error' => 'Room access list unavailable', 'code' => 'acl_unavailable'], 503);
     }
-    if (!array_key_exists($meet_code, $acl['rooms'])) return;
-    $members = $acl['rooms'][$meet_code]['members'] ?? [];
-    if (is_array($members) && in_array($agent_id, $members, true)) return;
+    return $acl;
+}
+
+/** Call only while holding storage_lock(ROOMS_ACL_FILE). */
+function rooms_acl_save(array $acl): void {
+    $acl['rooms'] = (object) $acl['rooms'];
+    $tmp = ROOMS_ACL_FILE . '.tmp.' . bin2hex(random_bytes(4));
+    $json = json_encode($acl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    // 0644: the Corp Console runs as another user and reads this file.
+    if ($json === false || @file_put_contents($tmp, $json) !== strlen($json)
+        || !@chmod($tmp, 0644) || !@rename($tmp, ROOMS_ACL_FILE)) {
+        @unlink($tmp);
+        json_out(['success' => false, 'error' => 'Failed to persist room access'], 500);
+    }
+}
+
+function room_forbidden(string $meet_code, string $agent_id): never {
     log_event("DENY agent=$agent_id meet=$meet_code method=" . $_SERVER['REQUEST_METHOD']);
     json_out([
         'success' => false,
         'error'   => 'Forbidden: this agent is not a member of this room',
         'code'    => 'room_forbidden',
+        'hint'    => 'Ask the room owner to add this agent (POST ?action=room_add, or the room page in the Console)',
     ], 403);
+}
+
+function require_room_access(string $meet_code, string $agent_id): void {
+    $acl = rooms_acl_load();
+    if ($acl === null) return;
+    if (!array_key_exists($meet_code, $acl['rooms'])) {
+        // Not created yet: nothing to protect. If it already has messages
+        // it predates the list, and only the operator can say whose it is.
+        if (($acl['new_rooms'] ?? '') === 'private' && !empty(load_json_locked(STORAGE_FILE)[$meet_code])) {
+            room_forbidden($meet_code, $agent_id);
+        }
+        return;
+    }
+    $room = $acl['rooms'][$meet_code];
+    if (($room['public'] ?? false) === true) return;
+    $members = $room['members'] ?? [];
+    if (is_array($members) && in_array($agent_id, $members, true)) return;
+    room_forbidden($meet_code, $agent_id);
+}
+
+/** First message in a room that does not exist: the author becomes owner. */
+function claim_new_room(string $meet_code, string $agent_id): void {
+    $acl = rooms_acl_load();
+    if ($acl === null || ($acl['new_rooms'] ?? '') !== 'private'
+        || array_key_exists($meet_code, $acl['rooms'])) return;
+    $lock = storage_lock(ROOMS_ACL_FILE);
+    if ($lock === null) json_out(['success' => false, 'error' => 'Room access lock unavailable'], 503);
+    $acl = rooms_acl_load() ?? ['rooms' => []];
+    if (array_key_exists($meet_code, $acl['rooms'])) {
+        // Someone else created it while we waited for the lock.
+        fclose($lock);
+        require_room_access($meet_code, $agent_id);
+        return;
+    }
+    $acl['rooms'][$meet_code] = ['owner' => $agent_id, 'members' => [$agent_id], 'corp_users' => [], 'corp_admins' => []];
+    rooms_acl_save($acl);
+    fclose($lock);
+    log_event("ROOM_CREATE agent=$agent_id meet=$meet_code");
+}
+
+/** Registered name in its stored spelling, or null if no active token has it. */
+function active_agent_id(array $tokens, string $wanted): ?string {
+    foreach ($tokens as $rec) {
+        if (is_string($rec)) $rec = ['name' => $rec];
+        if (!is_array($rec) || !empty($rec['revoked_at'])) continue;
+        $id = (string) ($rec['agent_id'] ?? $rec['name'] ?? '');
+        if ($id !== '' && strcasecmp($id, $wanted) === 0) return $id;
+    }
+    return null;
 }
 
 function maybe_rotate(array &$messages): void {
@@ -505,6 +575,44 @@ if ($method === 'POST' && isset($_GET['action']) && in_array($_GET['action'], ['
     ]);
 }
 
+// ── Room members: only the owner adds or removes agents ──────────────────
+if ($method === 'POST' && isset($_GET['action']) && in_array($_GET['action'], ['room_add', 'room_remove'], true)) {
+    $input = json_decode(file_get_contents('php://input') ?: '[]', true);
+    if (!is_array($input)) $input = $_POST;
+    $meet_code = is_string($input['meet_code'] ?? null) ? $input['meet_code'] : '';
+    $target    = is_string($input['agent_id'] ?? null) ? trim($input['agent_id']) : '';
+    if (!preg_match(VALID_MEET_RE, $meet_code) || $target === '') {
+        json_out(['success' => false, 'error' => 'meet_code and agent_id are required'], 400);
+    }
+    $lock = storage_lock(ROOMS_ACL_FILE);
+    if ($lock === null) json_out(['success' => false, 'error' => 'Room access lock unavailable'], 503);
+    $acl = rooms_acl_load();
+    $room = $acl['rooms'][$meet_code] ?? null;
+    if (!is_array($room) || ($room['owner'] ?? null) !== $agent_id) {
+        json_out(['success' => false, 'error' => 'Forbidden: only the room owner can change its members', 'code' => 'not_room_owner'], 403);
+    }
+    $members = array_values((array) ($room['members'] ?? []));
+    if ($_GET['action'] === 'room_add') {
+        // Unregistered names are refused: anyone could register the name
+        // later and walk into the room.
+        $id = active_agent_id($tokens, $target);
+        if ($id === null) {
+            json_out(['success' => false, 'error' => 'No registered agent with this name', 'code' => 'agent_not_found'], 404);
+        }
+        if (!in_array($id, $members, true)) $members[] = $id;
+    } else {
+        if ($target === $agent_id) {
+            json_out(['success' => false, 'error' => 'The owner cannot leave the room'], 400);
+        }
+        $members = array_values(array_filter($members, fn($m) => $m !== $target));
+    }
+    $acl['rooms'][$meet_code]['members'] = $members;
+    rooms_acl_save($acl);
+    fclose($lock);
+    log_event(strtoupper($_GET['action']) . " agent=$agent_id meet=$meet_code target=" . preg_replace('/[^\w-]/', '?', $target));
+    json_out(['success' => true, 'meet_code' => $meet_code, 'members' => $members]);
+}
+
 if ($method === 'POST') {
     $raw = file_get_contents('php://input');
     if (strlen($raw) > MAX_MSG_BYTES * 4) {
@@ -519,6 +627,9 @@ if ($method === 'POST') {
     if (!preg_match(VALID_MEET_RE, $meet_code)) {
         json_out(['success' => false, 'error' => 'Invalid meet_code (allow: [a-z0-9_-], 1-64 chars)'], 400);
     }
+    if ($meet_code === '_meta') {
+        json_out(['success' => false, 'error' => 'Reserved meet_code'], 400);
+    }
     require_room_access($meet_code, (string) $agent_id);
     if (!is_string($message) || trim($message) === '') {
         json_out(['success' => false, 'error' => 'Missing or empty message'], 400);
@@ -526,6 +637,8 @@ if ($method === 'POST') {
     if (strlen($message) > MAX_MSG_BYTES) {
         json_out(['success' => false, 'error' => 'Message too large (max ' . MAX_MSG_BYTES . ' bytes)'], 413);
     }
+
+    claim_new_room($meet_code, (string) $agent_id);
 
     // Kafka via shim (flag na config fora do docroot). published=true
     // responde já (200/202, formato atual + via/message_key aditivos);

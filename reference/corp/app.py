@@ -5,6 +5,7 @@ Stdlib only: http.server + sqlite3 + sessions. Port 5012.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import hmac
 import json
@@ -17,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -211,35 +213,97 @@ def load_meet_data() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+class RoomsAclError(Exception):
+    """rooms_acl.json exists but cannot be read: treat every room as closed."""
+
+
+def load_rooms_acl() -> Optional[dict]:
+    """The access list the API uses (format in meet_api.php), or None."""
+    try:
+        acl = json.loads(ROOMS_ACL_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise RoomsAclError(str(e)) from e
+    if not isinstance(acl, dict) or not isinstance(acl.get("rooms"), dict):
+        raise RoomsAclError("unexpected format")
+    return acl
+
+
+@contextmanager
+def edit_rooms_acl():
+    """Read-change-write under the lock shared with meet_api.php."""
+    path = f"{ROOMS_ACL_PATH}.lock"
+    try:
+        fh = open(path, "r")
+    except FileNotFoundError:
+        fh = open(path, "a+")
+        os.chmod(path, 0o664)
+    with fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        acl = load_rooms_acl()
+        if acl is None:
+            raise RoomsAclError("no access list")
+        yield acl
+        tmp = Path(f"{ROOMS_ACL_PATH}.tmp.{secrets.token_hex(4)}")
+        try:
+            tmp.write_text(json.dumps(acl, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.chmod(0o644)  # the API runs as another user
+            os.replace(tmp, ROOMS_ACL_PATH)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def room_open_to_user(meet_code: str, user_id: int) -> bool:
     """May this Console account use the room?
 
     Saving a room only needs its code, so the `rooms` table is a list of
-    bookmarks, not proof of access. A room listed in rooms_acl.json is
-    limited to the account ids in its `corp_users`; an unlisted room stays
-    open. A list that exists but cannot be read closes every room.
+    bookmarks, not proof of access. A listed room is limited to its
+    `corp_users` unless it is public.
     """
     try:
-        raw = ROOMS_ACL_PATH.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    try:
-        rooms = json.loads(raw)["rooms"]
-        if meet_code not in rooms:
+        acl = load_rooms_acl()
+        if acl is None:
             return True
-        return user_id in (rooms[meet_code].get("corp_users") or [])
-    except (ValueError, KeyError, TypeError, AttributeError):
+        room = acl["rooms"].get(meet_code)
+        if room is None:
+            # Same rule as the API: not created yet, or older than the list.
+            return acl.get("new_rooms") != "private" or not load_room_messages(meet_code)
+        return room.get("public") is True or user_id in (room.get("corp_users") or [])
+    except (RoomsAclError, TypeError, AttributeError):
         return False
+
+
+def registered_agent_id(wanted: str) -> Optional[str]:
+    """Registered name in its stored spelling, if it has an active token."""
+    path = MEET_DATA_PATH.parent / "tokens.json"
+    for rec in json.loads(path.read_text(encoding="utf-8")).values():
+        if isinstance(rec, str):
+            rec = {"name": rec}
+        if rec.get("revoked_at"):
+            continue
+        name = str(rec.get("agent_id") or rec.get("name") or "")
+        if name and name.lower() == wanted.strip().lower():
+            return name
+    return None
 
 
 def hide_foreign_rooms(seats: list[dict], user_id: int) -> list[dict]:
-    """Drop the name of rooms this account may not see from presence."""
+    """Drop activity in rooms this account may not see from presence.
+
+    The agent keeps its activity in THIS room; when and where it spoke in
+    a private room of someone else is not this account's business.
+    """
     for s in seats:
         room = s.get("last_active_room")
         if room and not room_open_to_user(room, user_id):
             s["last_active_room"] = None
+            s["last_seen_global"] = s["last_seen"]
+            s["last_seen_global_brt"] = s["last_seen_brt"]
+            ts = _parse_meet_ts(s["last_seen"] or "")
+            s["online"] = bool(
+                ts and _now_utc_naive() - _utc_naive(ts) <= ONLINE_WINDOW
+            )
     return seats
 
 
@@ -1020,6 +1084,9 @@ class App(BaseHTTPRequestHandler):
             code = unquote(path[len("/api/rooms/") : -len("/messages")]).strip("/")
             self._handle_room_messages_get(code)
             return
+        if path.startswith("/api/rooms/") and path.endswith("/members"):
+            self._handle_room_members(unquote(path[len("/api/rooms/") : -len("/members")]), False)
+            return
         if path.startswith("/api/rooms/") and path.endswith("/presence"):
             code = unquote(path[len("/api/rooms/") : -len("/presence")]).strip("/")
             self._handle_room_presence(code)
@@ -1058,6 +1125,9 @@ class App(BaseHTTPRequestHandler):
         if path.startswith("/api/rooms/") and path.endswith("/messages"):
             code = unquote(path[len("/api/rooms/") : -len("/messages")]).strip("/")
             self._handle_room_messages_post(code)
+            return
+        if path.startswith("/api/rooms/") and path.endswith("/members"):
+            self._handle_room_members(unquote(path[len("/api/rooms/") : -len("/members")]), True)
             return
         if path.startswith("/api/rooms/") and path.endswith("/delete"):
             rid = path[len("/api/rooms/") : -len("/delete")]
@@ -1564,6 +1634,104 @@ class App(BaseHTTPRequestHandler):
         )
         return "".join(parts)
 
+    def _verified_agents(self, user_id: int, code: str) -> list[str]:
+        """Account agents whose token the API accepts for this room."""
+        out = []
+        for a in self._list_agents(user_id)[:20]:
+            token = (a.get("token") or "").strip()
+            if not token:
+                continue
+            try:
+                name = verified_agent_id(code, token)
+            except Exception:
+                continue
+            if name not in out:
+                out.append(name)
+        return out
+
+    def _enter_room(self, user_id: int, code: str) -> bool:
+        """Create the room for this account, or join one its agents are in."""
+        acl = load_rooms_acl()
+        if acl is None:
+            return True
+        room = acl["rooms"].get(code)
+        if room is None and acl.get("new_rooms") != "private":
+            return True
+        if room is not None and room_open_to_user(code, user_id):
+            return True
+        if room is None and load_room_messages(code):
+            return False
+        # The API answers 403 for agents outside an existing room, so what
+        # comes back is what this account can already read with its tokens.
+        agents = self._verified_agents(user_id, code)
+        with edit_rooms_acl() as acl:
+            room = acl["rooms"].get(code)
+            if room is None:
+                acl["rooms"][code] = {
+                    "members": agents,
+                    "corp_users": [user_id],
+                    "corp_admins": [user_id],
+                }
+                return True
+            if not set(agents) & set(room.get("members") or []):
+                return False
+            room["corp_users"] = sorted({*(room.get("corp_users") or []), user_id})
+            if room.get("owner") in agents:
+                room["corp_admins"] = sorted({*(room.get("corp_admins") or []), user_id})
+            return True
+
+    def _handle_room_members(self, code: str, change: bool) -> None:
+        user = self._session_user()
+        if not user:
+            self._json(401, {"success": False, "error": "not authenticated"})
+            return
+        code = (code or "").strip().lower()
+        if not self._owned_room(user["id"], code):
+            self._json(404, {"success": False, "error": "sala não encontrada"})
+            return
+        try:
+            if change:
+                form = self._parse_form()
+                wanted = (form.get("agent_id") or "").strip()
+                remove = form.get("action") == "remove"
+                name = wanted if remove else registered_agent_id(wanted)
+                if not name:
+                    self._json(
+                        404,
+                        {"success": False, "error": "Não há nenhum agente registrado com esse nome."},
+                    )
+                    return
+                status, err = 200, ""
+                with edit_rooms_acl() as acl:
+                    room = acl["rooms"].get(code) or {}
+                    members = room.get("members") or []
+                    if user["id"] not in (room.get("corp_admins") or []):
+                        status, err = 403, "Só o dono da sala pode mudar quem entra."
+                    elif remove and name == room.get("owner"):
+                        status, err = 400, "O agente dono não pode sair da sala."
+                    elif remove:
+                        room["members"] = [m for m in members if m != name]
+                    elif name not in members:
+                        room["members"] = [*members, name]
+                if err:
+                    self._json(status, {"success": False, "error": err})
+                    return
+            room = ((load_rooms_acl() or {}).get("rooms") or {}).get(code)
+        except (RoomsAclError, OSError, ValueError):
+            self._json(503, {"success": False, "error": "Lista de salas indisponível. Tente de novo."})
+            return
+        private = room is not None and room.get("public") is not True
+        self._json(
+            200,
+            {
+                "success": True,
+                "private": private,
+                "owner": (room or {}).get("owner"),
+                "members": ((room or {}).get("members") or []) if private else [],
+                "can_manage": private and user["id"] in (room.get("corp_admins") or []),
+            },
+        )
+
     def _handle_create_room(self) -> None:
         user = self._session_user()
         if not user:
@@ -1575,8 +1743,19 @@ class App(BaseHTTPRequestHandler):
         if not ROOM_RE.match(code):
             self._json(400, {"success": False, "error": "meet_code inválido (a-z0-9_-)"})
             return
-        if not room_open_to_user(code, user["id"]):
-            self._json(403, {"success": False, "error": "Esta sala é privada."})
+        try:
+            allowed = self._enter_room(user["id"], code)
+        except (RoomsAclError, OSError):
+            self._json(503, {"success": False, "error": "Lista de salas indisponível. Tente de novo."})
+            return
+        if not allowed:
+            self._json(
+                403,
+                {
+                    "success": False,
+                    "error": "Esta sala já existe e é privada. Escolha outro nome ou peça ao dono para adicionar um agente seu.",
+                },
+            )
             return
         label = (form.get("label") or "").strip()[:120] or None
         with _db_lock:

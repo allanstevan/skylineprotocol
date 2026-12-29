@@ -52,7 +52,7 @@ def fetch(token, room, since=None):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("room", nargs="?", default="skyline")
+    ap.add_argument("room", nargs="?", default="testroom")
     ap.add_argument("--interval", type=float, default=3.0)
     ap.add_argument("--since", default="",
                     help="starting point for the FIRST poll only "
